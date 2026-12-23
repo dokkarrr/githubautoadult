@@ -1285,6 +1285,7 @@ def main() -> int:
     parser.add_argument("-c", "--connections", type=int, default=8, help="Parallel download connections in adult.py (default: 8)")
     parser.add_argument("--skip-host", action="append", default=[], help="Additional host(s) to skip during auto-download (pornx.to is skipped by default)")
     parser.add_argument("--no-voe", action="store_true", help="Skip automatic VOE.sx upload after downloading")
+    parser.add_argument("--cleanup-every", type=int, default=10, help="After N completed downloads+VOE uploads, delete local videos & clean completed GitHub runs/artifacts/logs (default: 10; 0 to disable)")
     args = parser.parse_args()
 
     skip_hosts = set(SKIP_DOWNLOAD_HOSTS) | {h.strip().lower() for h in args.skip_host if h.strip()}
@@ -1305,8 +1306,42 @@ def main() -> int:
         if not studio_urls:
             print(f"[!] No studio URLs found in {url_file}")
             return 1
-        print(f"[+] Processing {len(studio_urls)} studio URL(s) from {url_file}...\n", flush=True)
+        print(f"[+] Processing {len(studio_urls)} studio URL(s) from {url_file} (cleanup every {args.cleanup_every} completed VOE uploads)...\n", flush=True)
         last_rc = 0
+        completed_batch_files: list[Path] = []
+        voe_log_path = Path(__file__).with_name("voe_uploads.json")
+        voe_log: list[dict] = []
+        if voe_log_path.is_file():
+            try:
+                existing = json.loads(voe_log_path.read_text(encoding="utf-8"))
+                if isinstance(existing, list):
+                    voe_log = existing
+            except Exception:
+                pass
+
+        def _flush_cleanup(batch_files: list[Path]) -> None:
+            deleted_local = 0
+            for fp in batch_files:
+                try:
+                    if fp.is_file():
+                        fp.unlink()
+                        deleted_local += 1
+                except Exception as exc:
+                    print(f"[!] Could not delete local file {fp}: {exc}", flush=True)
+            print(f"[cleanup] Removed {deleted_local} local video file(s) after VOE upload batch.", flush=True)
+            gh_tok = os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or ""
+            gh_repo = os.getenv("GITHUB_REPOSITORY") or ""
+            if gh_tok and gh_repo:
+                try:
+                    script_dir = str(Path(__file__).resolve().parent)
+                    if script_dir not in sys.path:
+                        sys.path.insert(0, script_dir)
+                    import cleanup_runs  # type: ignore
+                    cleanup_runs.cleanup_github_storage(repo=gh_repo, token=gh_tok)
+                except Exception as exc:
+                    print(f"[!] GitHub storage cleanup failed: {exc}", flush=True)
+            batch_files.clear()
+
         for idx, s_url in enumerate(studio_urls, start=1):
             print(f"\n==================== [{idx}/{len(studio_urls)}] {s_url} ====================", flush=True)
             args_copy = argparse.Namespace(**vars(args))
@@ -1315,15 +1350,35 @@ def main() -> int:
             if len(studio_urls) > 1:
                 stem = args.html_out.stem
                 args_copy.html_out = args.html_out.with_name(f"{stem}_{idx}{args.html_out.suffix}")
-            rc = _run_single_query(args_copy, skip_hosts=skip_hosts, no_open=no_open)
+            rc, dl_info = _run_single_query(args_copy, skip_hosts=skip_hosts, no_open=no_open)
             if rc != 0:
                 last_rc = rc
+            if dl_info and dl_info.get("status") == "DOWNLOADED":
+                fn = dl_info.get("filename")
+                if dl_info.get("voe_url"):
+                    voe_log.append({
+                        "studio_url": s_url,
+                        "match_url": dl_info.get("url"),
+                        "filename": Path(fn).name if fn else "",
+                        "voe_url": dl_info.get("voe_url"),
+                        "voe_code": dl_info.get("voe_code"),
+                    })
+                    voe_log_path.write_text(json.dumps(voe_log, indent=2, ensure_ascii=False), encoding="utf-8")
+                    if fn:
+                        completed_batch_files.append(Path(fn))
+                elif args.no_voe and fn:
+                    completed_batch_files.append(Path(fn))
+
+                if args.cleanup_every > 0 and len(completed_batch_files) >= args.cleanup_every:
+                    print(f"\n[+] Reached {len(completed_batch_files)} completed downloads+uploads -> running batch cleanup...", flush=True)
+                    _flush_cleanup(completed_batch_files)
         return last_rc
 
-    return _run_single_query(args, skip_hosts=skip_hosts, no_open=no_open)
+    rc, _ = _run_single_query(args, skip_hosts=skip_hosts, no_open=no_open)
+    return rc
 
 
-def _run_single_query(args: argparse.Namespace, skip_hosts: set[str], no_open: bool) -> int:
+def _run_single_query(args: argparse.Namespace, skip_hosts: set[str], no_open: bool) -> tuple[int, dict | None]:
     query = load_query_from_args(args)
     print("Query:", query)
     matches, stats = search_pipeline(
@@ -1433,7 +1488,7 @@ def _run_single_query(args: argparse.Namespace, skip_hosts: set[str], no_open: b
             encoding="utf-8",
         )
         print(f"Saved JSON results to {args.save_results}")
-    return 0
+    return 0, download_info
 
 
 if __name__ == "__main__":

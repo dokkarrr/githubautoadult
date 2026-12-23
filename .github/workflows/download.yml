@@ -35,19 +35,28 @@ on:
         type: string
         required: false
         default: "8"
+      cleanup_every:
+        description: "Delete local downloaded files + completed GitHub runs/artifacts after every N VOE uploads (0 = off)"
+        type: string
+        required: false
+        default: "10"
       test_mode:
         description: "Test mode (downloads only ~10 KB to verify the stream works)"
         type: boolean
-        default: true
+        default: false
       upload_artifact:
         description: "Upload downloaded files / HTML report as GitHub Actions artifact"
         type: boolean
-        default: true
+        default: false
+
+permissions:
+  actions: write
+  contents: read
 
 jobs:
   download:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 350
 
     steps:
       - name: Checkout repository
@@ -95,6 +104,7 @@ jobs:
       - name: Run Video Finder + Auto-Download (videofinder.py)
         if: ${{ inputs.mode == 'videofinder' }}
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NA_DB_TOKEN: ${{ secrets.NA_DB_TOKEN }}
           PROXIES: ${{ secrets.PROXIES }}
           PROXY_URL: ${{ secrets.PROXY_URL }}
@@ -105,6 +115,7 @@ jobs:
             --download-dir downloads
             -f "${{ inputs.format }}"
             -c "${{ inputs.connections }}"
+            --cleanup-every "${{ inputs.cleanup_every }}"
           )
           if [ -n "${{ inputs.url }}" ]; then
             ARGS+=(--url "${{ inputs.url }}")
