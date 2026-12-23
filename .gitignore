@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+downloads/
+*.mp4
+*.mkv
+*.webm
+*.part
+video_finder_results.html
+embed.json
+embedurls.json
+.env

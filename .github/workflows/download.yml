@@ -1,0 +1,141 @@
+name: Auto Adult Downloader
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Run mode: direct (adult.py) or videofinder (videofinder.py -> adult.py)"
+        type: choice
+        default: direct
+        options:
+          - direct
+          - videofinder
+      url:
+        description: "Video URL (direct mode) or Scene URL (videofinder mode)"
+        type: string
+        required: false
+        default: ""
+      models:
+        description: "Comma-separated model names (videofinder mode, optional)"
+        type: string
+        required: false
+        default: ""
+      title:
+        description: "Scene title (videofinder mode, optional)"
+        type: string
+        required: false
+        default: ""
+      format:
+        description: "yt-dlp format selector"
+        type: string
+        required: false
+        default: "bestvideo+bestaudio/best"
+      connections:
+        description: "Parallel connections for faster downloads (1-16)"
+        type: string
+        required: false
+        default: "8"
+      test_mode:
+        description: "Test mode (downloads only ~10 KB to verify the stream works)"
+        type: boolean
+        default: true
+      upload_artifact:
+        description: "Upload downloaded files / HTML report as GitHub Actions artifact"
+        type: boolean
+        default: true
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install system tools (ffmpeg, aria2)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg aria2
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Direct Download (adult.py)
+        if: ${{ inputs.mode == 'direct' }}
+        env:
+          PROXY_URL: ${{ secrets.PROXY_URL }}
+        run: |
+          if [ -z "${{ inputs.url }}" ]; then
+            echo "Error: 'url' input is required for direct mode." >&2
+            exit 1
+          fi
+          ARGS=(
+            -o downloads
+            -f "${{ inputs.format }}"
+            -c "${{ inputs.connections }}"
+            --no-warp
+          )
+          if [ "${{ inputs.test_mode }}" = "true" ]; then
+            ARGS+=(--test)
+          fi
+          if [ -n "$PROXY_URL" ]; then
+            ARGS+=(--proxy "$PROXY_URL")
+          fi
+          python adult.py "${ARGS[@]}" "${{ inputs.url }}"
+
+      - name: Run Video Finder + Auto-Download (videofinder.py)
+        if: ${{ inputs.mode == 'videofinder' }}
+        env:
+          NA_DB_TOKEN: ${{ secrets.NA_DB_TOKEN }}
+          PROXIES: ${{ secrets.PROXIES }}
+          PROXY_URL: ${{ secrets.PROXY_URL }}
+        run: |
+          ARGS=(
+            --no-open
+            --no-warp
+            --download-dir downloads
+            -f "${{ inputs.format }}"
+            -c "${{ inputs.connections }}"
+          )
+          if [ -n "${{ inputs.url }}" ]; then
+            ARGS+=(--url "${{ inputs.url }}")
+          fi
+          if [ -n "${{ inputs.models }}" ]; then
+            ARGS+=(--models "${{ inputs.models }}")
+          fi
+          if [ -n "${{ inputs.title }}" ]; then
+            ARGS+=(--title "${{ inputs.title }}")
+          fi
+          if [ "${{ inputs.test_mode }}" = "true" ]; then
+            ARGS+=(--download-test)
+          fi
+          if [ -n "$PROXY_URL" ]; then
+            ARGS+=(--proxy "$PROXY_URL")
+          fi
+          python videofinder.py "${ARGS[@]}"
+
+      - name: List output files
+        if: always()
+        run: |
+          ls -lh downloads/ 2>/dev/null || true
+          ls -lh video_finder_results.html 2>/dev/null || true
+
+      - name: Upload downloaded files & report
+        if: ${{ inputs.upload_artifact && always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: adult-download-${{ github.run_number }}
+          path: |
+            downloads/*
+            video_finder_results.html
+          if-no-files-found: ignore
+          retention-days: 3

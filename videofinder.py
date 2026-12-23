@@ -1,0 +1,1286 @@
+#!/usr/bin/env python3
+"""Advanced 4-stage video finder & matcher across local sitemap .json files.
+
+Pipeline (fast-to-slow):
+  Stage 1: Raw-line pre-filter (skips json.loads on 99.9% of non-matching lines)
+  Stage 2: High-accuracy metadata scoring:
+           - Models (primary performer weighted)
+           - Upload / publish date (rewards match, penalizes >30d mismatch)
+           - Video duration (±60s match bonus, >60s mismatch penalty, neutral if missing)
+           - Exact scene ID, sub-site/series name, DB title + URL slug title
+           - Canonical deduplication of multilingual mirrors (e.g. /de/, /fr/, /es/)
+  Stage 3: Concurrent thumbnail/poster visual matching (dHash + RGB histogram)
+  Stage 4: Video frame analysis (keyframe sampling via OpenCV if --video provided)
+"""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from difflib import SequenceMatcher
+import io
+import json
+import math
+import os
+from pathlib import Path
+import re
+import sys
+import time
+from urllib.parse import unquote, urlparse
+import urllib.request
+import webbrowser
+
+
+STOPWORDS = {
+    "a", "an", "the", "and", "or", "to", "of", "in", "on", "at", "for", "with",
+    "by", "from", "up", "out", "her", "his", "she", "he", "you", "your", "my",
+    "just", "how", "after", "long", "day", "new", "hd", "1080p", "720p", "4k",
+    "mp4", "xxx", "porn", "video", "scene", "full", "that", "this", "into",
+}
+LANG_SEGMENTS = {"de", "fr", "es", "nl", "it", "pt", "ru", "pl", "ja", "zh", "tr", "sv"}
+USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+NA_DB_URL = os.getenv("NA_DB_URL", "https://raw.githubusercontent.com/dokkarrr/adultinfo/refs/heads/main/naughtyamerica.json")
+NA_DB_TOKEN = os.getenv("NA_DB_TOKEN", "")
+
+_NA_DB_CACHE: list[dict[str, str]] | None = None
+
+
+@dataclass
+class QueryInput:
+    url: str = ""
+    studio: str = ""
+    subsite: str = ""
+    title: str = ""
+    slug_title: str = ""
+    models: list[str] = field(default_factory=list)
+    upload_date: str = ""
+    duration_sec: int | None = None
+    image_path: str = ""
+    video_path: str = ""
+    scene_id: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def normalize_text(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+
+
+def compact_text(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (text or "").lower())
+
+
+def tokenize(text: str) -> set[str]:
+    return {
+        t for t in normalize_text(text).split()
+        if len(t) >= 2 and t not in STOPWORDS
+    }
+
+
+def parse_date(s: str) -> datetime | None:
+    raw = (s or "").strip()
+    if not raw:
+        return None
+    for fmt in (
+        "%d %b %Y %I %p",
+        "%d %b %Y",
+        "%Y-%m-%d",
+        "%d.%m.%Y",
+        "%d/%m/%Y",
+        "%b %d, %Y",
+        "%B %d, %Y",
+    ):
+        try:
+            return datetime.strptime(raw, fmt)
+        except ValueError:
+            pass
+    return None
+
+
+def parse_duration_seconds(s: str) -> int | None:
+    raw = (s or "").strip()
+    if not raw:
+        return None
+    m_min = re.match(r"^(\d+(?:\.\d+)?)\s*(?:min|mins|minutes?)$", raw, re.I)
+    if m_min:
+        return int(float(m_min.group(1)) * 60)
+    if raw.isdigit():
+        return int(raw)
+    parts = raw.split(":")
+    try:
+        nums = [int(p) for p in parts]
+    except ValueError:
+        return None
+    if len(nums) == 2:
+        return nums[0] * 60 + nums[1]
+    if len(nums) == 3:
+        return nums[0] * 3600 + nums[1] * 60 + nums[2]
+    return None
+
+
+def parse_iso_duration(iso_str: str) -> int | None:
+    m = re.match(r"^P?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", (iso_str or "").strip(), re.I)
+    if not m or not any(m.groups()):
+        return None
+    h, mins, s = (int(x or 0) for x in m.groups())
+    return h * 3600 + mins * 60 + s
+
+
+def _parse_na_db_entries(raw: str) -> list[dict[str, str]]:
+    """Parse naughtyamerica.json preserving duplicate keys inside each page object."""
+    entries: list[dict[str, str]] = []
+
+    def hook(pairs: list[tuple[str, object]]) -> dict:
+        cur: dict[str, str] = {}
+        for k, v in pairs:
+            if k == "video url":
+                if cur.get("video url"):
+                    entries.append(cur)
+                cur = {"video url": str(v)}
+            elif k in ("video title, model name, date runtitme", "main video thumnail url"):
+                cur[k] = str(v)
+        if cur.get("video url"):
+            entries.append(cur)
+        return {}
+
+    json.loads(raw, object_pairs_hook=hook)
+    return entries
+
+
+def get_na_db_entries() -> list[dict[str, str]]:
+    global _NA_DB_CACHE
+    if _NA_DB_CACHE is not None:
+        return _NA_DB_CACHE
+    headers = {"User-Agent": USER_AGENT}
+    if NA_DB_TOKEN:
+        headers["Authorization"] = f"Bearer {NA_DB_TOKEN}"
+    req = urllib.request.Request(NA_DB_URL, headers=headers)
+    raw = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", errors="replace")
+    _NA_DB_CACHE = _parse_na_db_entries(raw)
+    return _NA_DB_CACHE
+
+
+def lookup_naughtyamerica_db(url: str, scene_id: str) -> dict | None:
+    """Look up a NaughtyAmerica scene in the private GitHub naughtyamerica.json DB."""
+    try:
+        items = get_na_db_entries()
+    except Exception as exc:
+        print(f"[!] Could not load GitHub naughtyamerica.json ({exc})", flush=True)
+        return None
+
+    target_url = url.strip().rstrip("/").lower()
+    matched = None
+    for item in items:
+        item_url = str(item.get("video url", "")).strip().rstrip("/").lower()
+        if item_url == target_url or (scene_id and item_url.endswith(f"-{scene_id}")):
+            matched = item
+            break
+
+    if not matched:
+        print(f"[!] Scene not found in GitHub naughtyamerica.json ({len(items):,} videos).", flush=True)
+        return None
+
+    meta: dict = {
+        "title": "",
+        "subsite": "",
+        "models": [],
+        "upload_date": "",
+        "duration_sec": None,
+        "image": str(matched.get("main video thumnail url", "")).strip(),
+    }
+    combined = str(matched.get("video title, model name, date runtitme", "")).strip()
+    parts = [p.strip() for p in combined.split("|")]
+    if len(parts) >= 1 and parts[0]:
+        meta["title"] = parts[0]
+        m_sub = re.search(r"\bin\s+(.+)$", parts[0], re.I)
+        if m_sub:
+            meta["subsite"] = m_sub.group(1).strip()
+    if len(parts) >= 2 and parts[1]:
+        meta["models"] = [m.strip() for m in parts[1].split(",") if m.strip()]
+    for part in parts[2:]:
+        dur = parse_duration_seconds(part)
+        if dur is not None and meta["duration_sec"] is None:
+            meta["duration_sec"] = dur
+        else:
+            dt = parse_date(part)
+            if dt and not meta["upload_date"]:
+                meta["upload_date"] = f"{dt.day} {dt.strftime('%b').lower()} {dt.year}"
+    print(f"[+] Loaded scene metadata from GitHub naughtyamerica.json ({len(items):,} videos)!", flush=True)
+    return meta
+
+
+def _fetch_project1_metadata(url: str, html: str) -> dict | None:
+    """Extract full scene metadata from Project1Service API (Brazzers, RealityKings, Mofos, BangBros, etc.)."""
+    if "site-api.project1service.com" not in html:
+        return None
+    import html as html_lib
+
+    unesc = html_lib.unescape(html)
+    jwt_m = re.search(r"eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}", unesc)
+    id_m = re.search(r"/(?:video|videos|scene|release)/(\d{4,})", url) or re.search(r'"releaseId"\s*:\s*"(\d{4,})"', unesc)
+    if not jwt_m or not id_m:
+        return None
+
+    jwt = jwt_m.group(0)
+    release_id = id_m.group(1)
+    parsed = urlparse(url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    api_url = f"https://site-api.project1service.com/v2/releases/{release_id}"
+    try:
+        req = urllib.request.Request(
+            api_url,
+            headers={
+                "User-Agent": USER_AGENT,
+                "instance": jwt,
+                "Origin": origin,
+                "Referer": url,
+            },
+        )
+        raw = urllib.request.urlopen(req, timeout=15).read().decode("utf-8", errors="replace")
+        data = json.loads(raw).get("result") or {}
+    except Exception:
+        return None
+
+    if not isinstance(data, dict) or not data:
+        return None
+
+    meta: dict = {"title": "", "subsite": "", "models": [], "upload_date": "", "duration_sec": None, "image": ""}
+    if data.get("title"):
+        meta["title"] = str(data["title"]).strip()
+    cols = data.get("collections") or []
+    if isinstance(cols, list) and cols and isinstance(cols[0], dict) and cols[0].get("name"):
+        meta["subsite"] = str(cols[0]["name"]).strip()
+    for actor in data.get("actors") or []:
+        if isinstance(actor, dict) and actor.get("name"):
+            name = str(actor["name"]).strip()
+            if name and name not in meta["models"]:
+                meta["models"].append(name)
+    if data.get("dateReleased"):
+        dt = parse_date(str(data["dateReleased"])[:10])
+        if dt:
+            meta["upload_date"] = f"{dt.day} {dt.strftime('%b').lower()} {dt.year}"
+    full_vid = (data.get("videos") or {}).get("full") or {}
+    if isinstance(full_vid, dict):
+        dur = full_vid.get("length")
+        if isinstance(dur, (int, float)) and dur > 60:
+            meta["duration_sec"] = int(dur)
+    poster = (data.get("images") or {}).get("poster") or {}
+    if isinstance(poster, dict):
+        for v in poster.values():
+            if isinstance(v, dict):
+                for sz in ("lg", "md", "xx", "xs"):
+                    if sz in v and isinstance(v[sz], dict) and v[sz].get("url"):
+                        meta["image"] = str(v[sz]["url"]).strip()
+                        break
+            if meta["image"]:
+                break
+    if meta["title"] or meta["models"]:
+        print(f"[+] Loaded scene metadata directly from {parsed.netloc} API (release {release_id})!", flush=True)
+        return meta
+    return None
+
+
+def fetch_page_metadata(url: str) -> dict:
+    """Try to fetch title, models, upload_date, duration_sec, and image from a scene URL."""
+    meta: dict = {"title": "", "subsite": "", "models": [], "upload_date": "", "duration_sec": None, "image": ""}
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            html = resp.read().decode("utf-8", errors="replace")
+    except Exception as exc:
+        print(f"[!] Could not fetch page HTML ({exc}) — falling back to URL slug.", flush=True)
+        return meta
+
+    p1 = _fetch_project1_metadata(url, html)
+    if p1:
+        for k, v in p1.items():
+            if v:
+                meta[k] = v
+
+    for block in re.findall(
+        r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+        html,
+        re.S | re.I,
+    ):
+        try:
+            obj = json.loads(block.strip())
+        except Exception:
+            continue
+        items = obj if isinstance(obj, list) else [obj]
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if item.get("name") and not meta["title"]:
+                meta["title"] = str(item["name"]).split("|")[0].strip()
+            if item.get("uploadDate") and not meta["upload_date"]:
+                dt = parse_date(str(item["uploadDate"])[:10])
+                if dt:
+                    meta["upload_date"] = f"{dt.day} {dt.strftime('%b').lower()} {dt.year}"
+            if item.get("duration") and meta["duration_sec"] is None:
+                meta["duration_sec"] = parse_iso_duration(str(item["duration"])) or parse_duration_seconds(str(item["duration"]))
+            thumb = item.get("thumbnailUrl")
+            if thumb and not meta["image"]:
+                meta["image"] = thumb[0] if isinstance(thumb, list) else str(thumb)
+            actors = item.get("actor") or item.get("performer") or []
+            if isinstance(actors, dict):
+                actors = [actors]
+            for a in actors:
+                name = a.get("name", "").strip() if isinstance(a, dict) else str(a).strip()
+                if name and name not in meta["models"]:
+                    meta["models"].append(name)
+
+    if not meta["title"]:
+        m = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)', html, re.I)
+        if m:
+            meta["title"] = m.group(1).strip()
+    if not meta["image"]:
+        m = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', html, re.I)
+        if m:
+            meta["image"] = m.group(1).strip()
+    if meta["duration_sec"] is None:
+        m = re.search(r'title="video duration is ([^"]+)"', html, re.I)
+        if m:
+            meta["duration_sec"] = parse_duration_seconds(m.group(1))
+    return meta
+
+
+def extract_query_from_url(url: str, fetch_page: bool = True) -> QueryInput:
+    parsed = urlparse(url.strip())
+    host = parsed.netloc.lower()
+    if host.startswith("www."):
+        host = host[4:]
+    studio = host.split(".")[0] if host else ""
+
+    parts = [p for p in parsed.path.split("/") if p]
+    slug = unquote(parts[-1]) if parts else ""
+    scene_id = ""
+    m_id = re.search(r"-(\d{4,})$", slug)
+    if m_id:
+        scene_id = m_id.group(1)
+        slug = slug[: m_id.start()]
+    else:
+        m_path_id = re.search(r"/(?:video|videos|scene|release)/(\d{4,})", parsed.path)
+        if m_path_id:
+            scene_id = m_path_id.group(1)
+
+    slug_title = " ".join(slug.replace("-", " ").split()).title()
+    q = QueryInput(
+        url=url,
+        studio=studio,
+        title=slug_title,
+        slug_title=slug_title,
+        scene_id=scene_id,
+    )
+    if fetch_page and url.startswith(("http://", "https://")):
+        page_meta = None
+        if studio == "naughtyamerica":
+            page_meta = lookup_naughtyamerica_db(url, scene_id)
+        if page_meta is None:
+            page_meta = fetch_page_metadata(url)
+        if page_meta.get("title"):
+            q.title = page_meta["title"]
+        if page_meta.get("subsite"):
+            q.subsite = page_meta["subsite"]
+        if page_meta.get("models"):
+            q.models = page_meta["models"]
+        if page_meta.get("upload_date"):
+            q.upload_date = page_meta["upload_date"]
+        if page_meta.get("duration_sec") is not None:
+            q.duration_sec = page_meta["duration_sec"]
+        if page_meta.get("image"):
+            q.image_path = page_meta["image"]
+    return q
+
+
+# -------------------- Stage 3: Image / Poster Matching --------------------
+
+def _load_pil_image(source: str):
+    from PIL import Image
+
+    if source.startswith(("http://", "https://")):
+        req = urllib.request.Request(source, headers={"User-Agent": USER_AGENT})
+        raw = urllib.request.urlopen(req, timeout=10).read()
+        return Image.open(io.BytesIO(raw))
+    return Image.open(source)
+
+
+def compute_image_signature(source: str) -> tuple[int, list[float]] | None:
+    if not source:
+        return None
+    try:
+        img = _load_pil_image(source).convert("RGB")
+        gray = img.convert("L").resize((9, 8))
+        pixels = list(gray.getdata())
+        bits = 0
+        for row in range(8):
+            for col in range(8):
+                bits = (bits << 1) | (1 if pixels[row * 9 + col] > pixels[row * 9 + col + 1] else 0)
+        hist = img.resize((64, 64)).histogram()
+        norm = math.sqrt(sum(v * v for v in hist)) or 1.0
+        return bits, [v / norm for v in hist]
+    except Exception:
+        return None
+
+
+def compare_image_signatures(
+    sig_a: tuple[int, list[float]] | None,
+    sig_b: tuple[int, list[float]] | None,
+) -> float:
+    if not sig_a or not sig_b:
+        return 0.0
+    dhash_sim = max(0.0, 1.0 - (sig_a[0] ^ sig_b[0]).bit_count() / 64.0)
+    hist_sim = sum(a * b for a, b in zip(sig_a[1], sig_b[1]))
+    return 0.7 * dhash_sim + 0.3 * hist_sim
+
+
+def fetch_og_image(page_url: str) -> str:
+    try:
+        fetch_url = page_url.replace("https://pornhoarder.tv/", "https://pornhoarder.gd/")
+        req = urllib.request.Request(fetch_url, headers={"User-Agent": USER_AGENT})
+        html = urllib.request.urlopen(req, timeout=8).read(35000).decode("utf-8", errors="replace")
+        for pat in (
+            r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)',
+            r'"thumbnailUrl"\s*:\s*\[\s*"([^"]+)"',
+            r'"thumbnailUrl"\s*:\s*"([^"]+)"',
+        ):
+            m = re.search(pat, html, re.I)
+            if m:
+                return m.group(1).strip()
+    except Exception:
+        pass
+    return ""
+
+
+# -------------------- Stage 4: Video Frame Analysis --------------------
+
+def _frame_dhash(gray_frame) -> int:
+    import cv2
+
+    resized = cv2.resize(gray_frame, (9, 8))
+    bits = 0
+    for r in range(8):
+        for c in range(8):
+            bits = (bits << 1) | (1 if resized[r, c] > resized[r, c + 1] else 0)
+    return bits
+
+
+def sample_video_hashes(video_source: str, num_frames: int = 8) -> list[int]:
+    if not video_source:
+        return []
+    try:
+        import cv2
+    except ImportError:
+        return []
+
+    cap = cv2.VideoCapture(video_source)
+    if not cap.isOpened():
+        return []
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+    hashes: list[int] = []
+    if total_frames > 0:
+        for i in range(1, num_frames + 1):
+            frame_idx = int(total_frames * i / (num_frames + 1))
+            cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
+            ok, frame = cap.read()
+            if ok and frame is not None:
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                hashes.append(_frame_dhash(gray))
+    cap.release()
+    return hashes
+
+
+def analyze_video_frames(query_hashes: list[int], candidate_video: str) -> float:
+    if not query_hashes or not candidate_video:
+        return 0.0
+    cand_hashes = sample_video_hashes(candidate_video, num_frames=len(query_hashes))
+    if not cand_hashes:
+        return 0.0
+    best_per_q = [
+        max(1.0 - (qh ^ ch).bit_count() / 64.0 for ch in cand_hashes)
+        for qh in query_hashes
+    ]
+    return sum(best_per_q) / len(best_per_q)
+
+
+# -------------------- Canonical Deduplication --------------------
+
+def canonical_video_key(url: str) -> tuple[str, bool]:
+    """Return (dedup_key, is_non_english_mirror) so /de/video/177277/ merges with /video/177277/."""
+    parsed = urlparse(url)
+    host = parsed.netloc.lower().replace("pornhoarder.tv", "pornhoarder.gd")
+    if host.startswith("www."):
+        host = host[4:]
+    parts = [p for p in parsed.path.split("/") if p]
+    is_lang = False
+    if parts and parts[0].lower() in LANG_SEGMENTS:
+        is_lang = True
+        parts = parts[1:]
+    # If there is a numeric video ID segment (e.g. /video/177277/...), key on (host, id)
+    if len(parts) >= 2 and parts[0] in ("video", "videos") and parts[1].isdigit():
+        return f"{host}:{parts[1]}", is_lang
+    return f"{host}/{'/'.join(parts).lower()}", is_lang
+
+
+# -------------------- Stage 1 & 2: Fast Scan + High-Accuracy Score --------------------
+
+def confidence_label(score: float) -> str:
+    if score >= 95:
+        return "EXACT"
+    if score >= 75:
+        return "HIGH"
+    if score >= 55:
+        return "MEDIUM"
+    return "LOW"
+
+
+def score_metadata(
+    rec: dict,
+    query: QueryInput,
+    title_tokens: set[str],
+    slug_tokens: set[str],
+    q_date: datetime | None,
+) -> tuple[float, dict[str, float]]:
+    title = rec.get("title", "")
+    url = rec.get("url", "")
+    haystack = normalize_text(f"{title} {url}")
+    haystack_compact = compact_text(f"{title} {url}")
+    cand_tokens = tokenize(f"{title} {url}")
+
+    # 1. Models (up to 35 pts; primary performer carries high weight since tube sites often omit male stars)
+    matched_models = [
+        m for m in query.models if normalize_text(m) and normalize_text(m) in haystack
+    ]
+    primary_matched = bool(query.models and normalize_text(query.models[0]) in haystack)
+    has_scene_id = bool(query.scene_id and re.search(rf"(?<!\d){re.escape(query.scene_id)}(?!\d)", f"{title} {url}"))
+
+    shared_slug = slug_tokens & cand_tokens
+    shared_title = title_tokens & cand_tokens
+    if not has_scene_id and not matched_models and len(shared_slug | shared_title) < 2:
+        return 0.0, {}
+
+    bd: dict[str, float] = {}
+    if query.models:
+        if len(matched_models) == len(query.models):
+            bd["models"] = 35.0
+        elif primary_matched:
+            extra = (len(matched_models) - 1) / max(1, len(query.models) - 1)
+            bd["models"] = round(28.0 + 7.0 * extra, 2)
+        else:
+            bd["models"] = round(25.0 * (len(matched_models) / len(query.models)), 2)
+    else:
+        bd["models"] = 0.0
+
+    # 2. Upload / published date (up to +30 pts; penalize >30d mismatches!)
+    c_date = parse_date(rec.get("upload_date", ""))
+    if q_date and c_date:
+        days = abs((c_date.date() - q_date.date()).days)
+        if days == 0:
+            bd["date"] = 30.0
+        elif days <= 1:
+            bd["date"] = 26.0
+        elif days <= 3:
+            bd["date"] = 18.0
+        elif days <= 7:
+            bd["date"] = 8.0
+        elif days <= 30:
+            bd["date"] = 0.0
+        else:
+            bd["date"] = -25.0
+    else:
+        bd["date"] = 0.0
+
+    # 3. Video duration (±60s allowed = +30 pts; present & >60s off = -20 pts; missing = 0 neutral)
+    c_dur = parse_duration_seconds(rec.get("duration", ""))
+    if query.duration_sec and c_dur:
+        diff = abs(c_dur - query.duration_sec)
+        bd["duration"] = 30.0 if diff <= 60 else -20.0
+    else:
+        bd["duration"] = 0.0
+
+    # 4. Scene ID exact match (+35 pts)
+    bd["scene_id"] = 35.0 if has_scene_id else 0.0
+
+    # 5. Sub-site / series & Studio bonus (+12 pts)
+    sub_pts = 0.0
+    if query.subsite:
+        sub_norm = normalize_text(query.subsite)
+        sub_comp = compact_text(query.subsite)
+        if (sub_norm and sub_norm in haystack) or (len(sub_comp) >= 5 and sub_comp in haystack_compact):
+            sub_pts += 12.0
+    if query.studio and query.studio in haystack_compact:
+        sub_pts += 5.0
+    bd["subsite"] = sub_pts
+
+    # 6. Scene description (URL slug title) + DB title similarity (up to +30 pts)
+    slug_ratio = (len(shared_slug) / len(slug_tokens)) if slug_tokens else 0.0
+    title_ratio = (len(shared_title) / len(title_tokens)) if title_tokens else 0.0
+    best_tok_ratio = max(slug_ratio, title_ratio)
+    seq_slug = SequenceMatcher(None, normalize_text(query.slug_title), normalize_text(title)).ratio() if query.slug_title else 0.0
+    seq_title = SequenceMatcher(None, normalize_text(query.title), normalize_text(title)).ratio() if query.title else 0.0
+    bd["title"] = round(22.0 * best_tok_ratio + 8.0 * max(seq_slug, seq_title), 2)
+
+    total = round(sum(bd.values()), 2)
+    return total, bd
+
+
+def search_pipeline(
+    query: QueryInput,
+    json_dir: Path,
+    top_k: int = 20,
+    min_score: float = 35.0,
+    fetch_thumbs: bool = False,
+) -> tuple[list[dict], dict]:
+    t0 = time.time()
+    title_tokens = tokenize(query.title)
+    slug_tokens = tokenize(query.slug_title)
+    all_q_tokens = title_tokens | slug_tokens
+    for m in query.models:
+        all_q_tokens |= tokenize(m)
+    q_date = parse_date(query.upload_date)
+
+    # Fast Stage-1 substrings
+    prefilter_terms: list[str] = []
+    for m in query.models:
+        prefilter_terms.extend([w for w in normalize_text(m).split() if len(w) >= 3])
+    if query.scene_id:
+        prefilter_terms.append(query.scene_id)
+    if not prefilter_terms:
+        prefilter_terms = sorted(all_q_tokens, key=len, reverse=True)[:5]
+
+    raw_candidates: list[dict] = []
+    file_stats: list[dict] = []
+    total_scanned = 0
+
+    for jf in sorted(json_dir.glob("*.json")):
+        file_scanned = 0
+        file_hits = 0
+        with jf.open("r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if "{" not in line:
+                    continue
+                file_scanned += 1
+                low = line.lower()
+                if prefilter_terms and not any(term in low for term in prefilter_terms):
+                    continue
+                s = line.strip().rstrip(",")
+                try:
+                    rec = json.loads(s)
+                except json.JSONDecodeError:
+                    continue
+                score, bd = score_metadata(rec, query, title_tokens, slug_tokens, q_date)
+                if score >= min_score:
+                    file_hits += 1
+                    rec_clean = dict(rec)
+                    if rec_clean.get("url", "").startswith("https://pornhoarder.tv/"):
+                        rec_clean["url"] = rec_clean["url"].replace("https://pornhoarder.tv/", "https://pornhoarder.gd/")
+                    raw_candidates.append(
+                        {"score": score, "source_file": jf.name, "breakdown": bd, "record": rec_clean}
+                    )
+        total_scanned += file_scanned
+        file_stats.append({"file": jf.name, "scanned": file_scanned, "hits": file_hits})
+        print(f"Scanned {jf.name}: {file_scanned:,} records -> {file_hits} hit(s)", flush=True)
+
+    # Deduplicate canonical mirrors (prefer higher score, then English/non-lang URL)
+    dedup_map: dict[str, dict] = {}
+    for item in sorted(raw_candidates, key=lambda x: (x["score"], not canonical_video_key(x["record"].get("url", ""))[1]), reverse=True):
+        key, _ = canonical_video_key(item["record"].get("url", ""))
+        if key not in dedup_map:
+            item["mirrors"] = []
+            dedup_map[key] = item
+        else:
+            mirror_url = item["record"].get("url", "")
+            if mirror_url and mirror_url != dedup_map[key]["record"].get("url") and mirror_url not in dedup_map[key]["mirrors"]:
+                dedup_map[key]["mirrors"].append(mirror_url)
+
+    shortlist = sorted(dedup_map.values(), key=lambda x: x["score"], reverse=True)[: max(top_k, 20)]
+
+    # Stage 3: Concurrent thumbnail visual matching
+    if query.image_path and shortlist and fetch_thumbs:
+        q_sig = compute_image_signature(query.image_path)
+
+        def enrich_thumb(item: dict) -> None:
+            rec = item["record"]
+            thumb = rec.get("thumbnail", "") or rec.get("thumbnail_url", "")
+            if not thumb and rec.get("url"):
+                thumb = fetch_og_image(rec["url"])
+            item["thumbnail"] = thumb
+            if q_sig is not None and thumb:
+                sim = compare_image_signatures(q_sig, compute_image_signature(thumb))
+                img_pts = round(25.0 * sim, 2)
+                item["image_similarity_pct"] = round(sim * 100.0, 1)
+                item["breakdown"]["image"] = img_pts
+                item["score"] = round(item["score"] + img_pts, 2)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(enrich_thumb, shortlist))
+
+    # Stage 4: Video frame analysis on top candidates
+    if query.video_path and shortlist:
+        q_vhashes = sample_video_hashes(query.video_path)
+        if q_vhashes:
+            for item in shortlist[:8]:
+                c_vid = item["record"].get("content_url", "")
+                if c_vid:
+                    sim = analyze_video_frames(q_vhashes, c_vid)
+                    v_pts = round(25.0 * sim, 2)
+                    item["breakdown"]["video_frames"] = v_pts
+                    item["score"] = round(item["score"] + v_pts, 2)
+
+    shortlist.sort(key=lambda x: x["score"], reverse=True)
+    final_results = shortlist[:top_k]
+    for item in final_results:
+        item["confidence"] = confidence_label(item["score"])
+
+    elapsed = round(time.time() - t0, 2)
+    stats = {
+        "total_scanned": total_scanned,
+        "elapsed_sec": elapsed,
+        "unique_candidates": len(dedup_map),
+        "files": file_stats,
+    }
+    print(f"Total scanned: {total_scanned:,} records in {elapsed}s ({len(dedup_map)} unique candidates)", flush=True)
+    return final_results, stats
+
+
+def load_query_from_args(args: argparse.Namespace) -> QueryInput:
+    if args.query_json:
+        raw = json.loads(Path(args.query_json).read_text(encoding="utf-8"))
+        q = extract_query_from_url(raw.get("url", ""), fetch_page=True) if raw.get("url") else QueryInput()
+        q.title = raw.get("title", q.title)
+        q.studio = raw.get("studio", q.studio).lower()
+        q.models = raw.get("models", q.models)
+        q.upload_date = raw.get("upload_date", raw.get("date", q.upload_date))
+        if raw.get("duration"):
+            q.duration_sec = parse_duration_seconds(str(raw.get("duration")))
+        q.image_path = raw.get("image", raw.get("thumbnail", q.image_path))
+        q.video_path = raw.get("video", q.video_path)
+        return q
+
+    if not any([args.url, args.title, args.models]):
+        print("=== Interactive Video Finder Input ===")
+        args.url = input("Scene URL (optional): ").strip()
+        q = extract_query_from_url(args.url, fetch_page=True) if args.url else QueryInput()
+        if args.url:
+            print(
+                f"Auto-extracted -> title={q.title!r}, slug={q.slug_title!r}, subsite={q.subsite!r}, "
+                f"models={q.models}, date={q.upload_date!r}, duration_sec={q.duration_sec}, image={bool(q.image_path)}"
+            )
+        m_in = input(f"Model(s) comma-separated [{', '.join(q.models)}]: ").strip()
+        t_in = input(f"Title [{q.title}]: ").strip()
+        d_in = input(f"Upload/Publish date [{q.upload_date}]: ").strip()
+        dur_in = input(f"Duration (MM:SS or sec) [{q.duration_sec or ''}]: ").strip()
+        img_in = input(f"Thumbnail/Poster path or URL [{'set' if q.image_path else ''}]: ").strip()
+        vid_in = input("Reference video path for frame analysis (optional): ").strip()
+        if m_in:
+            q.models = [m.strip() for m in m_in.split(",") if m.strip()]
+        if t_in:
+            q.title = t_in
+        if d_in:
+            q.upload_date = d_in
+        if dur_in:
+            q.duration_sec = parse_duration_seconds(dur_in)
+        if img_in:
+            q.image_path = img_in
+        if vid_in:
+            q.video_path = vid_in
+        return q
+
+    q = extract_query_from_url(args.url, fetch_page=True) if args.url else QueryInput()
+    if args.title:
+        q.title = args.title
+    if args.studio:
+        q.studio = args.studio.lower()
+    if args.models:
+        q.models = [m.strip() for m in args.models.split(",") if m.strip()]
+    if args.date:
+        q.upload_date = args.date
+    if args.duration:
+        q.duration_sec = parse_duration_seconds(args.duration)
+    if args.image:
+        q.image_path = args.image
+    if args.video:
+        q.video_path = args.video
+    return q
+
+
+def render_html_report(
+    query: QueryInput,
+    matches: list[dict],
+    stats: dict,
+    out_html: Path,
+    download_info: dict | None = None,
+) -> Path:
+    """Generate a standalone interactive HTML/CSS/JS results viewer."""
+    payload_json = json.dumps(
+        {
+            "query": query.to_dict(),
+            "stats": stats,
+            "matches": matches,
+            "download": download_info,
+        },
+        ensure_ascii=False,
+    ).replace("</", "<\\/")
+
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Video Finder Results</title>
+<style>
+  :root {{
+    --bg: #0b0e14; --panel: #131823; --panel2: #19202e; --border: #263044;
+    --text: #e6ecf5; --muted: #8b9bb4; --accent: #6366f1; --accent2: #818cf8;
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }}
+  .container {{ max-width: 1180px; margin: 0 auto; padding: 24px 20px 60px; }}
+  h1 {{ margin: 0 0 6px; font-size: 22px; }}
+  .sub {{ color: var(--muted); font-size: 13px; margin-bottom: 18px; }}
+  .card {{ background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }}
+  .source {{ display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }}
+  .source img {{ width: 230px; height: 145px; object-fit: cover; border-radius: 8px; background: #000; }}
+  .pills {{ display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }}
+  .pill {{ font-size: 12px; padding: 3px 9px; border-radius: 999px; background: #1f293d; border: 1px solid var(--border); color: var(--text); }}
+  .pill.accent {{ background: rgba(99,102,241,.18); border-color: rgba(99,102,241,.45); color: #c7d2fe; }}
+  .pill.green {{ background: rgba(16,185,129,.16); border-color: rgba(16,185,129,.45); color: #6ee7b7; }}
+  .pill.amber {{ background: rgba(245,158,11,.16); border-color: rgba(245,158,11,.45); color: #fcd34d; }}
+  .pill.red {{ background: rgba(239,68,68,.16); border-color: rgba(239,68,68,.45); color: #fca5a5; }}
+  .toolbar {{ display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }}
+  .toolbar input {{
+    background: var(--panel2); border: 1px solid var(--border); color: var(--text);
+    padding: 7px 12px; border-radius: 8px; font-size: 13px; min-width: 220px; outline: none;
+  }}
+  .toolbar input:focus {{ border-color: var(--accent); }}
+  .fbtn {{
+    border: 1px solid var(--border); background: var(--panel2); color: var(--muted);
+    padding: 5px 12px; border-radius: 999px; font-size: 12px; cursor: pointer; font-weight: 600;
+  }}
+  .fbtn.active {{ background: var(--accent); color: #fff; border-color: var(--accent); }}
+  .match {{
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px 16px; margin-bottom: 12px; display: flex; gap: 16px; align-items: flex-start;
+  }}
+  .match:hover {{ border-color: #3a4a6b; }}
+  .mthumb {{ width: 180px; height: 112px; object-fit: cover; border-radius: 8px; background: #000; flex-shrink: 0; }}
+  .mbody {{ flex: 1; min-width: 0; }}
+  .mtop {{ display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }}
+  .badge {{ font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 6px; }}
+  .badge-EXACT {{ background: #065f46; color: #6ee7b7; }}
+  .badge-HIGH {{ background: #1e3a8a; color: #93c5fd; }}
+  .badge-MEDIUM {{ background: #78350f; color: #fcd34d; }}
+  .badge-LOW {{ background: #374151; color: #d1d5db; }}
+  .mtitle {{ font-size: 15px; font-weight: 600; color: var(--text); text-decoration: none; display: inline-block; margin-bottom: 4px; }}
+  .mtitle:hover {{ color: var(--accent2); text-decoration: underline; }}
+  .murl {{ font-size: 12px; color: var(--muted); word-break: break-all; margin-bottom: 6px; }}
+  .extra {{ margin-top: 6px; font-size: 12px; color: var(--muted); }}
+  .extra a {{ color: var(--accent2); text-decoration: none; margin-right: 10px; }}
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Video Finder Results</h1>
+  <div class="sub" id="summaryLine"></div>
+  <div class="card" id="sourceBox"></div>
+  <div id="downloadBox"></div>
+  <div class="toolbar" id="toolbar"></div>
+  <div id="list"></div>
+</div>
+<script>
+const DATA = {payload_json};
+let activeSite = "ALL";
+let searchText = "";
+
+function esc(s) {{
+  return String(s || "").replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
+}}
+
+function init() {{
+  const q = DATA.query || {{}};
+  const st = DATA.stats || {{}};
+  const matches = DATA.matches || [];
+  document.getElementById("summaryLine").textContent =
+    `Scanned ${{(st.total_scanned || 0).toLocaleString()}} records in ${{st.elapsed_sec || 0}}s · Showing ${{matches.length}} unique matches (out of ${{st.unique_candidates || matches.length}} candidates)`;
+
+  const dur = q.duration_sec ? `${{Math.floor(q.duration_sec/60)}}:${{String(q.duration_sec%60).padStart(2,'0')}} (±60s)` : "N/A";
+  document.getElementById("sourceBox").innerHTML = `
+    <div class="source">
+      ${{q.image_path ? `<img src="${{esc(q.image_path)}}" alt="Source Poster" />` : ""}}
+      <div style="flex:1; min-width:240px;">
+        <div style="font-size:12px; color:var(--accent2); font-weight:700; text-transform:uppercase;">Source Scene</div>
+        <div style="font-size:17px; font-weight:700; margin:4px 0;">${{esc(q.title || q.slug_title)}}</div>
+        ${{q.slug_title && q.slug_title !== q.title ? `<div style="font-size:13px; color:var(--muted);">${{esc(q.slug_title)}}</div>` : ""}}
+        ${{q.url ? `<div class="murl" style="margin-top:4px;"><a href="${{esc(q.url)}}" target="_blank" style="color:var(--accent2);">${{esc(q.url)}}</a></div>` : ""}}
+        <div class="pills">
+          ${{(q.models || []).map(m => `<span class="pill accent">Model: ${{esc(m)}}</span>`).join("")}}
+          ${{q.upload_date ? `<span class="pill green">Date: ${{esc(q.upload_date)}}</span>` : ""}}
+          <span class="pill amber">Duration: ${{esc(dur)}}</span>
+          ${{q.subsite ? `<span class="pill">Series: ${{esc(q.subsite)}}</span>` : ""}}
+          ${{q.scene_id ? `<span class="pill">ID: ${{esc(q.scene_id)}}</span>` : ""}}
+        </div>
+      </div>
+    </div>`;
+
+  const dl = DATA.download;
+  const dlBox = document.getElementById("downloadBox");
+  if (dl && dl.status) {{
+    const pillCls = dl.status === "DOWNLOADED" ? "green" : (dl.status === "FAILED" ? "red" : "amber");
+    dlBox.innerHTML = `
+      <div class="card" style="border-color: ${{dl.status === 'DOWNLOADED' ? 'rgba(16,185,129,.5)' : (dl.status === 'FAILED' ? 'rgba(239,68,68,.5)' : 'rgba(245,158,11,.5)')}};">
+        <div class="mtop">
+          <span class="pill ${{pillCls}}" style="font-weight:700;">AUTO-DOWNLOAD: ${{esc(dl.status)}}</span>
+          ${{dl.match_rank ? `<span class="pill accent">Match #${{dl.match_rank}} · ${{esc(dl.confidence || '')}} · ${{dl.score || 0}} pts</span>` : ""}}
+          ${{dl.used_warp ? `<span class="pill amber">Cloudflare WARP</span>` : ""}}
+        </div>
+        ${{dl.url ? `<div class="murl">URL: <a href="${{esc(dl.url)}}" target="_blank" style="color:var(--accent2);">${{esc(dl.url)}}</a></div>` : ""}}
+        ${{dl.filename ? `<div style="font-size:13px; color:#6ee7b7; word-break:break-all;">Saved to: <strong>${{esc(dl.filename)}}</strong></div>` : ""}}
+        ${{dl.message ? `<div style="font-size:12px; color:var(--muted); margin-top:4px;">${{esc(dl.message)}}</div>` : ""}}
+      </div>`;
+  }}
+
+  renderToolbar();
+  renderList();
+}}
+
+function renderToolbar() {{
+  const matches = DATA.matches || [];
+  const counts = {{}};
+  matches.forEach(m => {{ counts[m.source_file] = (counts[m.source_file] || 0) + 1; }});
+  let html = `<input type="text" id="filterInput" placeholder="Filter titles / URLs..." value="${{esc(searchText)}}" oninput="onSearch(this.value)" />`;
+  html += `<button class="fbtn ${{activeSite==='ALL'?'active':''}}" onclick="setSite('ALL')">All (${{matches.length}})</button>`;
+  Object.entries(counts).sort((a,b) => b[1]-a[1]).forEach(([site, cnt]) => {{
+    html += `<button class="fbtn ${{activeSite===site?'active':''}}" onclick="setSite('${{esc(site)}}')">${{esc(site)}} (${{cnt}})</button>`;
+  }});
+  document.getElementById("toolbar").innerHTML = html;
+}}
+
+function setSite(s) {{ activeSite = s; renderToolbar(); renderList(); }}
+function onSearch(v) {{ searchText = v.toLowerCase(); renderList(); }}
+
+function renderList() {{
+  let items = DATA.matches || [];
+  if (activeSite !== "ALL") items = items.filter(m => m.source_file === activeSite);
+  if (searchText) {{
+    items = items.filter(m => ((m.record?.title || "") + " " + (m.record?.url || "")).toLowerCase().includes(searchText));
+  }}
+  const box = document.getElementById("list");
+  if (!items.length) {{
+    box.innerHTML = `<div class="card" style="color:var(--muted);">No matches for the current filter.</div>`;
+    return;
+  }}
+  box.innerHTML = items.map((m, i) => {{
+    const r = m.record || {{}};
+    const bd = m.breakdown || {{}};
+    const pills = [
+      `<span class="pill accent">${{esc(m.source_file)}}</span>`,
+      bd.models ? `<span class="pill green">Models +${{bd.models}}</span>` : "",
+      bd.date > 0 ? `<span class="pill green">Date +${{bd.date}}</span>` : (bd.date < 0 ? `<span class="pill red">Date ${{bd.date}}</span>` : ""),
+      bd.duration > 0 ? `<span class="pill green">Dur +${{bd.duration}}</span>` : (bd.duration < 0 ? `<span class="pill red">Dur ${{bd.duration}}</span>` : ""),
+      bd.scene_id ? `<span class="pill green">Scene ID +${{bd.scene_id}}</span>` : "",
+      bd.subsite ? `<span class="pill">Series +${{bd.subsite}}</span>` : "",
+      bd.title ? `<span class="pill">Title +${{bd.title}}</span>` : "",
+      m.image_similarity_pct !== undefined ? `<span class="pill amber">Poster ${{m.image_similarity_pct}}% (+${{bd.image || 0}})</span>` : ""
+    ].filter(Boolean).join("");
+    const mirrors = (m.mirrors && m.mirrors.length)
+      ? `<div class="extra">Mirrors (${{m.mirrors.length}}): ${{m.mirrors.map((u, idx) => `<a href="${{esc(u)}}" target="_blank">[${{idx+1}}]</a>`).join("")}}</div>`
+      : "";
+    const dlMatch = DATA.download && DATA.download.status === "DOWNLOADED" && DATA.download.match_url === r.url;
+    return `
+      <div class="match" style="${{dlMatch ? 'border-color: rgba(16,185,129,.65);' : ''}}">
+        ${{m.thumbnail ? `<img class="mthumb" src="${{esc(m.thumbnail)}}" alt="thumb" loading="lazy" />` : ""}}
+        <div class="mbody">
+          <div class="mtop">
+            <span class="badge badge-${{esc(m.confidence)}}">#${{i+1}} · ${{esc(m.confidence)}} · ${{m.score}} pts</span>
+            ${{dlMatch ? `<span class="pill green" style="font-weight:700;">DOWNLOADED</span>` : ""}}
+            ${{r.upload_date ? `<span class="pill">Date: ${{esc(r.upload_date)}}</span>` : ""}}
+            ${{r.duration ? `<span class="pill">Dur: ${{esc(r.duration)}}</span>` : ""}}
+            ${{r.host ? `<span class="pill">Host: ${{esc(r.host)}}</span>` : ""}}
+          </div>
+          <a class="mtitle" href="${{esc(r.url)}}" target="_blank">${{esc(r.title || r.url)}}</a>
+          <div class="murl">${{esc(r.url)}}</div>
+          <div class="pills">${{pills}}</div>
+          ${{r.content_url ? `<div class="extra">MP4: <a href="${{esc(r.content_url)}}" target="_blank">${{esc(r.content_url)}}</a></div>` : ""}}
+          ${{r.embed_url ? `<div class="extra">Embed: <a href="${{esc(r.embed_url)}}" target="_blank">${{esc(r.embed_url)}}</a></div>` : ""}}
+          ${{mirrors}}
+        </div>
+      </div>`;
+  }}).join("");
+}}
+init();
+</script>
+</body>
+</html>
+"""
+    out_html.write_text(html, encoding="utf-8")
+    return out_html
+
+
+def open_in_browser(file_path: Path) -> None:
+    try:
+        if sys.platform == "win32":
+            os.startfile(str(file_path))
+        else:
+            webbrowser.open(file_path.as_uri())
+    except Exception:
+        webbrowser.open(file_path.as_uri())
+
+
+SKIP_DOWNLOAD_HOSTS = {"pornx.to"}
+
+
+def _is_skipped_host(url: str, skip_hosts: set[str]) -> bool:
+    host = (urlparse(url).netloc or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    return any(host == h or host.endswith("." + h) for h in skip_hosts)
+
+
+def _load_adult_module():
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    import adult  # type: ignore
+    return adult
+
+
+def auto_download_best_match(
+    matches: list[dict],
+    output_dir: Path,
+    fmt: str = "bestvideo+bestaudio/best",
+    min_score: float = 55.0,
+    max_tries: int = 5,
+    test: bool = False,
+    proxy: str | None = None,
+    use_warp: bool = False,
+    warp_fallback: bool = True,
+    keep_warp: bool = False,
+    connections: int = 8,
+    skip_hosts: set[str] | None = None,
+) -> dict:
+    """Download the highest-accuracy match via adult.py, falling back down the shortlist if a host fails."""
+    blocked = {h.lower().lstrip("www.") for h in (skip_hosts if skip_hosts is not None else SKIP_DOWNLOAD_HOSTS) if h}
+    eligible = [m for m in matches if m.get("score", 0) >= min_score]
+    if not eligible:
+        return {
+            "status": "SKIPPED",
+            "message": f"No match reached minimum auto-download score ({min_score} pts).",
+            "attempts": [],
+        }
+
+    try:
+        adult = _load_adult_module()
+    except Exception as exc:
+        return {
+            "status": "FAILED",
+            "message": f"Could not import adult.py: {exc}",
+            "attempts": [],
+        }
+
+    attempts: list[dict] = []
+    tried_matches = 0
+    for rank, match in enumerate(eligible, start=1):
+        if tried_matches >= max_tries:
+            break
+        rec = match.get("record") or {}
+        candidate_urls: list[str] = []
+        for u in [rec.get("url"), rec.get("embed_url"), rec.get("content_url"), *(match.get("mirrors") or [])]:
+            if isinstance(u, str) and u.startswith("http") and u not in candidate_urls:
+                if _is_skipped_host(u, blocked):
+                    print(f"[~] Skipping excluded host for Match #{rank}: {u}", flush=True)
+                    continue
+                candidate_urls.append(u)
+
+        if not candidate_urls:
+            continue
+        tried_matches += 1
+
+        for cand_url in candidate_urls:
+            print(
+                f"\n[+] Auto-downloading Match #{rank} ({match.get('confidence')} | {match.get('score')} pts) via adult.py:\n"
+                f"    {cand_url}",
+                flush=True,
+            )
+            res = adult.download_video_result(
+                url=cand_url,
+                output_dir=output_dir,
+                fmt=fmt,
+                test=test,
+                proxy=proxy,
+                use_warp=use_warp,
+                warp_fallback=warp_fallback,
+                keep_warp=keep_warp,
+                connections=connections,
+            )
+            attempts.append({"rank": rank, "url": cand_url, "ok": res["ok"], "error": res.get("error")})
+            if res["ok"]:
+                return {
+                    "status": "DOWNLOADED",
+                    "match_rank": rank,
+                    "score": match.get("score"),
+                    "confidence": match.get("confidence"),
+                    "match_url": rec.get("url"),
+                    "url": cand_url,
+                    "filename": res.get("filename"),
+                    "used_warp": res.get("used_warp", False),
+                    "attempts": attempts,
+                }
+            if res.get("code") == 130:
+                return {
+                    "status": "CANCELLED",
+                    "message": "Download cancelled by user.",
+                    "attempts": attempts,
+                }
+
+    return {
+        "status": "FAILED",
+        "message": f"All {len(attempts)} candidate URL(s) across top {tried_matches} eligible match(es) failed.",
+        "attempts": attempts,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="4-stage universal video finder across sitemap .json files + adult.py auto-downloader.")
+    parser.add_argument("--query-json", default="", help="Path to JSON file with query metadata")
+    parser.add_argument("--url", default="", help="Source scene URL")
+    parser.add_argument("--models", default="", help="Comma-separated model names")
+    parser.add_argument("--title", default="", help="Scene title")
+    parser.add_argument("--studio", default="", help="Studio name")
+    parser.add_argument("--date", default="", help="Upload/publish date")
+    parser.add_argument("--duration", default="", help="Video length (MM:SS, HH:MM:SS, or seconds)")
+    parser.add_argument("--image", default="", help="Thumbnail/poster local path or URL")
+    parser.add_argument("--video", default="", help="Reference video path/URL for Stage 4 frame analysis")
+    parser.add_argument("--no-thumbs", action="store_true", help="Skip Stage 3 thumbnail fetching & visual comparison")
+    parser.add_argument("--no-open", action="store_true", help="Do not automatically open HTML results in browser")
+    parser.add_argument("--html-out", type=Path, default=Path(__file__).with_name("video_finder_results.html"))
+    parser.add_argument("--dir", type=Path, default=Path(__file__).parent)
+    parser.add_argument("--top", type=int, default=20)
+    parser.add_argument("--min-score", type=float, default=35.0)
+    parser.add_argument("--save-results", type=Path, default=None)
+    # adult.py auto-download integration options
+    parser.add_argument("--no-download", action="store_true", help="Only search & show HTML results; skip auto-downloading via adult.py")
+    parser.add_argument("--download-dir", type=Path, default=Path(__file__).with_name("downloads"), help="Output folder for auto-downloaded video")
+    parser.add_argument("-f", "--format", default="bestvideo+bestaudio/best", help="yt-dlp format selector for adult.py")
+    parser.add_argument("--min-download-score", type=float, default=55.0, help="Minimum match score required to auto-download (default: 55.0)")
+    parser.add_argument("--max-download-tries", type=int, default=5, help="Max top matches to try downloading if #1 fails (default: 5)")
+    parser.add_argument("--download-test", action="store_true", help="Pass --test (10 KB check) to adult.py")
+    parser.add_argument("--proxy", default=None, help="Optional proxy URL forwarded to adult.py")
+    parser.add_argument("--warp", action="store_true", help="Force Cloudflare WARP in adult.py")
+    parser.add_argument("--no-warp", action="store_true", help="Disable automatic Cloudflare WARP fallback in adult.py")
+    parser.add_argument("--keep-warp", action="store_true", help="Keep Cloudflare WARP connected after downloading")
+    parser.add_argument("-c", "--connections", type=int, default=8, help="Parallel download connections in adult.py (default: 8)")
+    parser.add_argument("--skip-host", action="append", default=[], help="Additional host(s) to skip during auto-download (pornx.to is skipped by default)")
+    args = parser.parse_args()
+
+    skip_hosts = set(SKIP_DOWNLOAD_HOSTS) | {h.strip().lower() for h in args.skip_host if h.strip()}
+
+    query = load_query_from_args(args)
+    print("Query:", query)
+    matches, stats = search_pipeline(
+        query,
+        json_dir=args.dir,
+        top_k=args.top,
+        min_score=args.min_score,
+        fetch_thumbs=not args.no_thumbs,
+    )
+
+    print(f"\n=== TOP {len(matches)} MATCHES ===")
+    for i, m in enumerate(matches, start=1):
+        rec = m["record"]
+        mirrors_note = f" (+{len(m['mirrors'])} mirror(s))" if m.get("mirrors") else ""
+        print(
+            f"{i}. [{m['confidence']} | score={m['score']} | {m['breakdown']}] ({m['source_file']}){mirrors_note}\n"
+            f"   {rec.get('title', '')} | date={rec.get('upload_date', '')} | dur={rec.get('duration', '')}\n"
+            f"   {rec.get('url', '')}"
+        )
+
+    is_ci = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
+    no_open = args.no_open or is_ci
+
+    download_info: dict | None = None
+    if not args.no_download and matches:
+        first_allowed = next(
+            (
+                (idx, m)
+                for idx, m in enumerate(matches, start=1)
+                if m.get("score", 0) >= args.min_download_score
+                and not _is_skipped_host((m.get("record") or {}).get("url", ""), skip_hosts)
+            ),
+            (1, matches[0]),
+        )
+        best_rank, best = first_allowed
+        initial_dl = {
+            "status": "DOWNLOADING",
+            "match_rank": best_rank,
+            "score": best.get("score"),
+            "confidence": best.get("confidence"),
+            "url": (best.get("record") or {}).get("url"),
+            "message": "Downloading best eligible match via adult.py... refresh this page once finished.",
+        }
+        out_html = render_html_report(query, matches, stats, args.html_out, download_info=initial_dl)
+        print(f"\n[+] HTML Web UI results saved to: {out_html}")
+        if not no_open:
+            print("[+] Opening results in your browser...")
+            open_in_browser(out_html)
+
+        download_info = auto_download_best_match(
+            matches=matches,
+            output_dir=args.download_dir.resolve(),
+            fmt=args.format,
+            min_score=args.min_download_score,
+            max_tries=args.max_download_tries,
+            test=args.download_test,
+            proxy=args.proxy,
+            use_warp=args.warp,
+            warp_fallback=not args.no_warp,
+            keep_warp=args.keep_warp,
+            connections=args.connections,
+            skip_hosts=skip_hosts,
+        )
+        out_html = render_html_report(query, matches, stats, args.html_out, download_info=download_info)
+        print(f"\n[+] Updated HTML Web UI with download status ({download_info.get('status')}): {out_html}")
+    else:
+        out_html = render_html_report(query, matches, stats, args.html_out, download_info=None)
+        print(f"\n[+] HTML Web UI results saved to: {out_html}")
+        if not no_open:
+            print("[+] Opening results in your browser...")
+            open_in_browser(out_html)
+
+    # Write GitHub Actions outputs & step summary when running on CI
+    gh_out = os.getenv("GITHUB_OUTPUT")
+    if gh_out and download_info:
+        with open(gh_out, "a", encoding="utf-8") as fh:
+            fh.write(f"status={download_info.get('status', '')}\n")
+            fh.write(f"match_url={download_info.get('url', '')}\n")
+            fh.write(f"downloaded_file={download_info.get('filename') or ''}\n")
+
+    gh_sum = os.getenv("GITHUB_STEP_SUMMARY")
+    if gh_sum:
+        lines = [
+            "### Video Finder + Auto-Download Summary",
+            "",
+            f"- **Query:** `{query.title or query.url}`",
+            f"- **Matches found:** {len(matches)}",
+        ]
+        if download_info:
+            lines.append(f"- **Download status:** `{download_info.get('status')}`")
+            if download_info.get("url"):
+                lines.append(f"- **URL:** {download_info['url']}")
+            if download_info.get("filename"):
+                lines.append(f"- **Saved file:** `{download_info['filename']}`")
+        with open(gh_sum, "a", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+
+    if args.save_results:
+        args.save_results.write_text(
+            json.dumps({"matches": matches, "download": download_info}, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        print(f"Saved JSON results to {args.save_results}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
