@@ -351,6 +351,37 @@ def fetch_page_metadata(url: str) -> dict:
     return meta
 
 
+def lookup_local_studio_db(studio: str, url: str, scene_id: str) -> dict | None:
+    """Look up scene metadata in local studio DB JSON (e.g. brazzers_nov_dec_2026.json) before hitting the web."""
+    if not studio:
+        return None
+    target_url = url.strip().rstrip("/").lower()
+    base_dir = Path(__file__).resolve().parent
+    for db_path in sorted(base_dir.glob(f"{studio}*.json")):
+        try:
+            items = json.loads(db_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(items, list):
+            continue
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            it_url = str(it.get("url") or "").strip().rstrip("/").lower()
+            it_id = str(it.get("scene_id") or "").strip()
+            if (target_url and it_url == target_url) or (scene_id and it_id == scene_id):
+                print(f"[+] Loaded scene metadata from local {db_path.name}!", flush=True)
+                return {
+                    "title": str(it.get("title") or "").strip(),
+                    "subsite": str(it.get("subsite") or "").strip(),
+                    "models": list(it.get("models") or []),
+                    "upload_date": str(it.get("upload_date") or "").strip(),
+                    "duration_sec": parse_duration_seconds(str(it.get("duration") or "")),
+                    "image": str(it.get("thumbnail") or "").strip(),
+                }
+    return None
+
+
 def extract_query_from_url(url: str, fetch_page: bool = True) -> QueryInput:
     parsed = urlparse(url.strip())
     host = parsed.netloc.lower()
@@ -379,8 +410,8 @@ def extract_query_from_url(url: str, fetch_page: bool = True) -> QueryInput:
         scene_id=scene_id,
     )
     if fetch_page and url.startswith(("http://", "https://")):
-        page_meta = None
-        if studio == "naughtyamerica":
+        page_meta = lookup_local_studio_db(studio, url, scene_id)
+        if page_meta is None and studio == "naughtyamerica":
             page_meta = lookup_naughtyamerica_db(url, scene_id)
         if page_meta is None:
             page_meta = fetch_page_metadata(url)
@@ -671,6 +702,8 @@ def search_pipeline(
     total_scanned = 0
 
     for jf in sorted(json_dir.glob("*.json")):
+        if jf.name.lower().startswith("brazzers"):
+            continue
         file_scanned = 0
         file_hits = 0
         with jf.open("r", encoding="utf-8", errors="replace") as f:
