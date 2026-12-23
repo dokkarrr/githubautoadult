@@ -40,7 +40,11 @@ STOPWORDS = {
     "mp4", "xxx", "porn", "video", "scene", "full", "that", "this", "into",
 }
 LANG_SEGMENTS = {"de", "fr", "es", "nl", "it", "pt", "ru", "pl", "ja", "zh", "tr", "sv"}
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+DEFAULT_STUDIO_URL_FILE = "inputstudiolink.txt"
 NA_DB_URL = os.getenv("NA_DB_URL", "https://raw.githubusercontent.com/dokkarrr/adultinfo/refs/heads/main/naughtyamerica.json")
 NA_DB_TOKEN = os.getenv("NA_DB_TOKEN", "")
 
@@ -614,13 +618,23 @@ def score_metadata(
         sub_pts += 5.0
     bd["subsite"] = sub_pts
 
-    # 6. Scene description (URL slug title) + DB title similarity (up to +30 pts)
+    # 6. Scene description (URL slug title) + DB title similarity
+    # When models are unavailable (e.g., studio page geo-blocked/404), weight title/slug higher
+    # so exact title matches still clear min_score and min_download_score.
     slug_ratio = (len(shared_slug) / len(slug_tokens)) if slug_tokens else 0.0
     title_ratio = (len(shared_title) / len(title_tokens)) if title_tokens else 0.0
     best_tok_ratio = max(slug_ratio, title_ratio)
     seq_slug = SequenceMatcher(None, normalize_text(query.slug_title), normalize_text(title)).ratio() if query.slug_title else 0.0
     seq_title = SequenceMatcher(None, normalize_text(query.title), normalize_text(title)).ratio() if query.title else 0.0
-    bd["title"] = round(22.0 * best_tok_ratio + 8.0 * max(seq_slug, seq_title), 2)
+    if query.models:
+        bd["title"] = round(22.0 * best_tok_ratio + 8.0 * max(seq_slug, seq_title), 2)
+    else:
+        exact_phrase = (
+            (normalize_text(query.slug_title) and normalize_text(query.slug_title) in haystack)
+            or (normalize_text(query.title) and normalize_text(query.title) in haystack)
+        )
+        phrase_bonus = 20.0 if exact_phrase else 0.0
+        bd["title"] = round(42.0 * best_tok_ratio + 13.0 * max(seq_slug, seq_title) + phrase_bonus, 2)
 
     total = round(sum(bd.values()), 2)
     return total, bd
@@ -1141,10 +1155,31 @@ def auto_download_best_match(
     }
 
 
+def read_studio_url_file(path: Path) -> list[str]:
+    """Read one studio scene URL per line from inputstudiolink.txt (ignoring blanks/# comments)."""
+    urls: list[str] = []
+    seen: set[str] = set()
+    if not path.is_file():
+        return urls
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        u = line.strip()
+        if not u or u.startswith("#") or u in seen:
+            continue
+        seen.add(u)
+        urls.append(u)
+    return urls
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="4-stage universal video finder across sitemap .json files + adult.py auto-downloader.")
     parser.add_argument("--query-json", default="", help="Path to JSON file with query metadata")
     parser.add_argument("--url", default="", help="Source scene URL")
+    parser.add_argument(
+        "--url-file",
+        type=Path,
+        default=None,
+        help=f"Text file with one studio scene URL per line (default auto-detected: {DEFAULT_STUDIO_URL_FILE})",
+    )
     parser.add_argument("--models", default="", help="Comma-separated model names")
     parser.add_argument("--title", default="", help="Scene title")
     parser.add_argument("--studio", default="", help="Studio name")
@@ -1175,7 +1210,40 @@ def main() -> int:
     args = parser.parse_args()
 
     skip_hosts = set(SKIP_DOWNLOAD_HOSTS) | {h.strip().lower() for h in args.skip_host if h.strip()}
+    is_ci = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
+    no_open = args.no_open or is_ci
 
+    # Batch studio URL file mode (--url-file or default inputstudiolink.txt when no single query given)
+    url_file = args.url_file
+    if url_file is None and not any([args.query_json, args.url, args.title, args.models]):
+        default_file = Path(__file__).with_name(DEFAULT_STUDIO_URL_FILE)
+        if default_file.is_file() and read_studio_url_file(default_file):
+            url_file = default_file
+
+    if url_file is not None:
+        studio_urls = read_studio_url_file(url_file)
+        if not studio_urls:
+            print(f"[!] No studio URLs found in {url_file}")
+            return 1
+        print(f"[+] Processing {len(studio_urls)} studio URL(s) from {url_file}...\n", flush=True)
+        last_rc = 0
+        for idx, s_url in enumerate(studio_urls, start=1):
+            print(f"\n==================== [{idx}/{len(studio_urls)}] {s_url} ====================", flush=True)
+            args_copy = argparse.Namespace(**vars(args))
+            args_copy.url = s_url
+            args_copy.url_file = None
+            if len(studio_urls) > 1:
+                stem = args.html_out.stem
+                args_copy.html_out = args.html_out.with_name(f"{stem}_{idx}{args.html_out.suffix}")
+            rc = _run_single_query(args_copy, skip_hosts=skip_hosts, no_open=no_open)
+            if rc != 0:
+                last_rc = rc
+        return last_rc
+
+    return _run_single_query(args, skip_hosts=skip_hosts, no_open=no_open)
+
+
+def _run_single_query(args: argparse.Namespace, skip_hosts: set[str], no_open: bool) -> int:
     query = load_query_from_args(args)
     print("Query:", query)
     matches, stats = search_pipeline(
@@ -1195,9 +1263,6 @@ def main() -> int:
             f"   {rec.get('title', '')} | date={rec.get('upload_date', '')} | dur={rec.get('duration', '')}\n"
             f"   {rec.get('url', '')}"
         )
-
-    is_ci = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
-    no_open = args.no_open or is_ci
 
     download_info: dict | None = None
     if not args.no_download and matches:

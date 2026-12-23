@@ -108,6 +108,8 @@ jobs:
           )
           if [ -n "${{ inputs.url }}" ]; then
             ARGS+=(--url "${{ inputs.url }}")
+          elif [ -z "${{ inputs.models }}" ] && [ -z "${{ inputs.title }}" ] && [ -f "inputstudiolink.txt" ]; then
+            ARGS+=(--url-file inputstudiolink.txt)
           fi
           if [ -n "${{ inputs.models }}" ]; then
             ARGS+=(--models "${{ inputs.models }}")
@@ -127,7 +129,7 @@ jobs:
         if: always()
         run: |
           ls -lh downloads/ 2>/dev/null || true
-          ls -lh video_finder_results.html 2>/dev/null || true
+          ls -lh video_finder_results*.html 2>/dev/null || true
 
       - name: Upload downloaded files & report
         if: ${{ inputs.upload_artifact && always() }}
@@ -136,6 +138,6 @@ jobs:
           name: adult-download-${{ github.run_number }}
           path: |
             downloads/*
-            video_finder_results.html
+            video_finder_results*.html
           if-no-files-found: ignore
           retention-days: 3
