@@ -45,6 +45,7 @@ USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 DEFAULT_STUDIO_URL_FILE = "inputstudiolink.txt"
+DEFAULT_DONE_URL_FILE = "alreadydownloaduploadedurls.txt"
 NA_DB_URL = os.getenv("NA_DB_URL", "https://raw.githubusercontent.com/dokkarrr/adultinfo/refs/heads/main/naughtyamerica.json")
 NA_DB_TOKEN = os.getenv("NA_DB_TOKEN", "")
 
@@ -1247,6 +1248,34 @@ def read_studio_url_file(path: Path) -> list[str]:
     return urls
 
 
+def read_done_url_set(path: Path) -> set[str]:
+    """Load already downloaded & VOE-uploaded studio URLs (normalized) to auto-skip."""
+    done: set[str] = set()
+    if not path.is_file():
+        return done
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        u = line.strip()
+        if not u or u.startswith("#"):
+            continue
+        done.add(u.rstrip("/").lower())
+    return done
+
+
+def append_done_url(path: Path, url: str) -> None:
+    """Append a completed studio URL to alreadydownloaduploadedurls.txt if not already present."""
+    clean = (url or "").strip()
+    if not clean:
+        return
+    existing = read_done_url_set(path)
+    if clean.rstrip("/").lower() in existing:
+        return
+    if not path.exists():
+        path.write_text("# Already downloaded & uploaded to VOE.sx (auto-skipped on next run)\n", encoding="utf-8")
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(clean + "\n")
+    print(f"[+] Recorded completed URL in {path.name}: {clean}", flush=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="4-stage universal video finder across sitemap .json files + adult.py auto-downloader.")
     parser.add_argument("--query-json", default="", help="Path to JSON file with query metadata")
@@ -1285,6 +1314,7 @@ def main() -> int:
     parser.add_argument("-c", "--connections", type=int, default=8, help="Parallel download connections in adult.py (default: 8)")
     parser.add_argument("--skip-host", action="append", default=[], help="Additional host(s) to skip during auto-download (pornx.to is skipped by default)")
     parser.add_argument("--no-voe", action="store_true", help="Skip automatic VOE.sx upload after downloading")
+    parser.add_argument("--done-file", type=Path, default=Path(__file__).with_name(DEFAULT_DONE_URL_FILE), help=f"File tracking already downloaded+VOE uploaded URLs (default: {DEFAULT_DONE_URL_FILE})")
     parser.add_argument("--cleanup-every", type=int, default=10, help="After N completed downloads+VOE uploads, delete local videos & clean completed GitHub runs/artifacts/logs (default: 10; 0 to disable)")
     args = parser.parse_args()
 
@@ -1306,8 +1336,20 @@ def main() -> int:
         if not studio_urls:
             print(f"[!] No studio URLs found in {url_file}")
             return 1
-        print(f"[+] Processing {len(studio_urls)} studio URL(s) from {url_file} (cleanup every {args.cleanup_every} completed VOE uploads)...\n", flush=True)
-        last_rc = 0
+        done_file = args.done_file
+        already_done = read_done_url_set(done_file)
+        pending_urls = [u for u in studio_urls if u.rstrip("/").lower() not in already_done]
+        skipped_done = len(studio_urls) - len(pending_urls)
+        print(
+            f"[+] Loaded {len(studio_urls)} studio URL(s) from {url_file} "
+            f"(auto-skipping {skipped_done} already in {done_file.name}, {len(pending_urls)} remaining; "
+            f"cleanup every {args.cleanup_every} completed VOE uploads)...\n",
+            flush=True,
+        )
+        if not pending_urls:
+            print("[+] All URLs in inputstudiolink.txt are already downloaded & uploaded!")
+            return 0
+
         completed_batch_files: list[Path] = []
         voe_log_path = Path(__file__).with_name("voe_uploads.json")
         voe_log: list[dict] = []
@@ -1342,37 +1384,43 @@ def main() -> int:
                     print(f"[!] GitHub storage cleanup failed: {exc}", flush=True)
             batch_files.clear()
 
-        for idx, s_url in enumerate(studio_urls, start=1):
-            print(f"\n==================== [{idx}/{len(studio_urls)}] {s_url} ====================", flush=True)
-            args_copy = argparse.Namespace(**vars(args))
-            args_copy.url = s_url
-            args_copy.url_file = None
-            if len(studio_urls) > 1:
-                stem = args.html_out.stem
-                args_copy.html_out = args.html_out.with_name(f"{stem}_{idx}{args.html_out.suffix}")
-            rc, dl_info = _run_single_query(args_copy, skip_hosts=skip_hosts, no_open=no_open)
-            if rc != 0:
-                last_rc = rc
-            if dl_info and dl_info.get("status") == "DOWNLOADED":
-                fn = dl_info.get("filename")
-                if dl_info.get("voe_url"):
-                    voe_log.append({
-                        "studio_url": s_url,
-                        "match_url": dl_info.get("url"),
-                        "filename": Path(fn).name if fn else "",
-                        "voe_url": dl_info.get("voe_url"),
-                        "voe_code": dl_info.get("voe_code"),
-                    })
-                    voe_log_path.write_text(json.dumps(voe_log, indent=2, ensure_ascii=False), encoding="utf-8")
-                    if fn:
+        for idx, s_url in enumerate(pending_urls, start=1):
+            print(f"\n==================== [{idx}/{len(pending_urls)}] {s_url} ====================", flush=True)
+            try:
+                args_copy = argparse.Namespace(**vars(args))
+                args_copy.url = s_url
+                args_copy.url_file = None
+                if len(pending_urls) > 1:
+                    stem = args.html_out.stem
+                    args_copy.html_out = args.html_out.with_name(f"{stem}_{idx}{args.html_out.suffix}")
+                _rc, dl_info = _run_single_query(args_copy, skip_hosts=skip_hosts, no_open=no_open)
+                if dl_info and dl_info.get("status") == "DOWNLOADED":
+                    fn = dl_info.get("filename")
+                    if dl_info.get("voe_url"):
+                        append_done_url(done_file, s_url)
+                        voe_log.append({
+                            "studio_url": s_url,
+                            "match_url": dl_info.get("url"),
+                            "filename": Path(fn).name if fn else "",
+                            "voe_url": dl_info.get("voe_url"),
+                            "voe_code": dl_info.get("voe_code"),
+                        })
+                        voe_log_path.write_text(json.dumps(voe_log, indent=2, ensure_ascii=False), encoding="utf-8")
+                        if fn:
+                            completed_batch_files.append(Path(fn))
+                    elif args.no_voe and fn:
+                        append_done_url(done_file, s_url)
                         completed_batch_files.append(Path(fn))
-                elif args.no_voe and fn:
-                    completed_batch_files.append(Path(fn))
 
-                if args.cleanup_every > 0 and len(completed_batch_files) >= args.cleanup_every:
-                    print(f"\n[+] Reached {len(completed_batch_files)} completed downloads+uploads -> running batch cleanup...", flush=True)
-                    _flush_cleanup(completed_batch_files)
-        return last_rc
+                    if args.cleanup_every > 0 and len(completed_batch_files) >= args.cleanup_every:
+                        print(f"\n[+] Reached {len(completed_batch_files)} completed downloads+uploads -> running batch cleanup...", flush=True)
+                        _flush_cleanup(completed_batch_files)
+            except KeyboardInterrupt:
+                raise
+            except Exception as exc:
+                print(f"[!] Unexpected error on {s_url}: {exc} — skipping and continuing batch...", flush=True)
+                continue
+        return 0
 
     rc, _ = _run_single_query(args, skip_hosts=skip_hosts, no_open=no_open)
     return rc

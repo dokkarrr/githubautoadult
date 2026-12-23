@@ -149,7 +149,7 @@ class _PackedEmbedIE(InfoExtractor):
         formats = self._extract_from_embed_html(webpage, embed_url, video_id)
         if not formats:
             raise yt_dlp.utils.ExtractorError(f"No playable streams found on {self.IE_NAME}")
-        return {"id": video_id, "title": title, "formats": formats}
+        return {"id": hashlib.md5(video_id.encode()).hexdigest()[:12], "title": title, "formats": formats}
 
 
 # ---------------------------------------------------------------------------
@@ -312,7 +312,7 @@ class VoeIE(InfoExtractor):
         if not formats:
             raise yt_dlp.utils.ExtractorError("Could not extract playable streams from VOE")
 
-        return {"id": video_id, "title": title, "formats": formats}
+        return {"id": hashlib.md5(video_id.encode()).hexdigest()[:12], "title": title, "formats": formats}
 
 
 class DoodIE(InfoExtractor):
@@ -529,7 +529,7 @@ class TxxxNetworkIE(InfoExtractor):
         if not formats:
             raise yt_dlp.utils.ExtractorError(f"No playable formats found on {host}")
 
-        return {"id": video_id, "title": title, "formats": formats}
+        return {"id": hashlib.md5(video_id.encode()).hexdigest()[:12], "title": title, "formats": formats}
 
 
 class TrendyFapIE(InfoExtractor):
@@ -570,7 +570,7 @@ class TrendyFapIE(InfoExtractor):
         if not formats:
             raise yt_dlp.utils.ExtractorError("No streamproxy video URLs found on trendyfap.com")
 
-        return {"id": video_id, "title": title, "formats": formats}
+        return {"id": hashlib.md5(video_id.encode()).hexdigest()[:12], "title": title, "formats": formats}
 
 
 class XXVideossIE(InfoExtractor):
@@ -635,7 +635,7 @@ class XXVideossIE(InfoExtractor):
         if not formats:
             raise yt_dlp.utils.ExtractorError("No playable streams found in xxvideoss.org embeds")
 
-        return {"id": video_id, "title": title, "formats": formats}
+        return {"id": hashlib.md5(video_id.encode()).hexdigest()[:12], "title": title, "formats": formats}
 
 
 class AllPornStreamIE(InfoExtractor):
@@ -917,7 +917,7 @@ class HQPornerIE(InfoExtractor):
             )
         if not formats:
             raise yt_dlp.utils.ExtractorError("No MP4 streams found in HQPorner mydaddy.cc iframe")
-        return {"id": video_id, "title": title, "formats": formats}
+        return {"id": hashlib.md5(video_id.encode()).hexdigest()[:12], "title": title, "formats": formats}
 
 
 class SxyPrnIE(InfoExtractor):
@@ -966,7 +966,7 @@ class SxyPrnIE(InfoExtractor):
             )
         if not formats:
             raise yt_dlp.utils.ExtractorError("No playable streams decoded from SxyPrn")
-        return {"id": video_id, "title": title, "formats": formats}
+        return {"id": hashlib.md5(video_id.encode()).hexdigest()[:12], "title": title, "formats": formats}
 
 
 CUSTOM_EXTRACTORS = [
@@ -1130,7 +1130,8 @@ def build_ydl_opts(
 ) -> dict:
     output_dir.mkdir(parents=True, exist_ok=True)
     opts = {
-        "outtmpl": str(output_dir / "%(title).150s [%(id)s].%(ext)s"),
+        "outtmpl": str(output_dir / "%(title).60s [%(id).24s].%(ext)s"),
+        "trim_file_name": 100,
         "format": fmt,
         "merge_output_format": "mp4",
         "noplaylist": True,
@@ -1533,9 +1534,11 @@ def download_video_result(
             if filename:
                 print(f"\nSaved to: {filename}")
             return {"ok": True, "code": 0, "filename": filename, "error": None, "used_warp": used_warp}
-        except yt_dlp.utils.DownloadError as exc:
+        except Exception as exc:
+            if isinstance(exc, KeyboardInterrupt):
+                raise
             print(f"Download failed: {exc}", file=sys.stderr)
-            if not warp_fallback or use_warp or not warp_cli:
+            if not warp_fallback or use_warp or not warp_cli or not isinstance(exc, yt_dlp.utils.DownloadError):
                 return {"ok": False, "code": 1, "filename": None, "error": str(exc), "used_warp": used_warp}
             cur_mode = get_warp_mode(warp_cli)
             if is_warp_connected(warp_cli) and cur_mode in TUNNEL_MODES:
@@ -1554,7 +1557,9 @@ def download_video_result(
                 if filename:
                     print(f"\nSaved to: {filename}")
                 return {"ok": True, "code": 0, "filename": filename, "error": None, "used_warp": True}
-            except yt_dlp.utils.DownloadError as retry_exc:
+            except Exception as retry_exc:
+                if isinstance(retry_exc, KeyboardInterrupt):
+                    raise
                 print(f"Download failed even with Cloudflare WARP: {retry_exc}", file=sys.stderr)
                 return {"ok": False, "code": 1, "filename": None, "error": str(retry_exc), "used_warp": True}
     except KeyboardInterrupt:
@@ -1604,23 +1609,41 @@ def _load_urls_from_file(path: Path) -> list[str]:
     return urls
 
 
-def sanitize_filename(name: str, max_len: int = 180) -> str:
-    """Clean a title into a safe cross-platform filename preserving the original text."""
+def _smart_trim_utf8(text: str, max_bytes: int) -> str:
+    """Shorten text to <= max_bytes UTF-8 bytes cleanly on word boundaries without breaking Unicode."""
+    raw = text.encode("utf-8")
+    if len(raw) <= max_bytes:
+        return text
+    # Reserve space for a short collision-proof suffix
+    budget = max(16, max_bytes - 8)
+    cut = raw[:budget].decode("utf-8", errors="ignore").rstrip(" .,-_")
+    if " " in cut and len(cut) > 20:
+        cut = cut.rsplit(" ", 1)[0].rstrip(" .,-_")
+    tag = hashlib.md5(raw).hexdigest()[:5]
+    return f"{cut} [{tag}]"
+
+
+def sanitize_filename(name: str, max_bytes: int = 140) -> str:
+    """Clean a title into a safe cross-platform filename strictly within UTF-8 byte limits."""
     cleaned = re.sub(r'[\\/:*?"<>|\r\n\t]+', " ", (name or "").strip())
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
-    return (cleaned[:max_len].rstrip(" .")) or "video"
+    if not cleaned:
+        return "video"
+    return _smart_trim_utf8(cleaned, max_bytes=max_bytes)
 
 
-def build_exact_filename(title: str, upload_date: str = "", ext: str = ".mp4") -> str:
-    """Format '<Original Title> (<upload_date>).mp4'."""
-    t = sanitize_filename(title)
-    d = sanitize_filename(upload_date, max_len=40) if upload_date else ""
-    if d and d.lower() not in t.lower():
-        base = f"{t} ({d})"
-    else:
-        base = t
+def build_exact_filename(title: str, upload_date: str = "", ext: str = ".mp4", max_total_bytes: int = 180) -> str:
+    """Format '<Original Title> (<upload_date>).mp4' guaranteed <= max_total_bytes UTF-8 bytes."""
     if not ext.startswith("."):
         ext = "." + ext
+    d = sanitize_filename(upload_date, max_bytes=32) if upload_date else ""
+    date_part = f" ({d})" if d else ""
+    title_budget = max(32, max_total_bytes - len(date_part.encode("utf-8")) - len(ext.encode("utf-8")))
+    t = sanitize_filename(title, max_bytes=title_budget)
+    if d and d.lower() not in t.lower():
+        base = f"{t}{date_part}"
+    else:
+        base = t
     return f"{base}{ext}"
 
 
