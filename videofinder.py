@@ -661,8 +661,10 @@ def search_pipeline(
         prefilter_terms.extend([w for w in normalize_text(m).split() if len(w) >= 3])
     if query.scene_id:
         prefilter_terms.append(query.scene_id)
-    if not prefilter_terms:
-        prefilter_terms = sorted(all_q_tokens, key=len, reverse=True)[:5]
+    if not query.models:
+        for tok in sorted(all_q_tokens, key=len, reverse=True)[:5]:
+            if tok not in prefilter_terms:
+                prefilter_terms.append(tok)
 
     raw_candidates: list[dict] = []
     file_stats: list[dict] = []
