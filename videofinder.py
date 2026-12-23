@@ -1077,7 +1077,20 @@ def open_in_browser(file_path: Path) -> None:
         webbrowser.open(file_path.as_uri())
 
 
-SKIP_DOWNLOAD_HOSTS = {"pornx.to"}
+SKIP_DOWNLOAD_HOSTS = {
+    "pornx.to",
+    "analdin.com",
+    "tube.perverzija.com",
+    "tubeorigin.com",
+    "playmogo.com",
+}
+GITHUB_IP_BLOCKED_HOSTS = {
+    "pornhoarder.gd",
+    "pornhoarder.tv",
+    "pornhoarder.st",
+    "pornhoarder.net",
+    "allpornstream.com",
+}
 
 
 def _is_skipped_host(url: str, skip_hosts: set[str]) -> bool:
@@ -1246,6 +1259,8 @@ def main() -> int:
 
     skip_hosts = set(SKIP_DOWNLOAD_HOSTS) | {h.strip().lower() for h in args.skip_host if h.strip()}
     is_ci = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
+    if is_ci and not args.proxy:
+        skip_hosts |= GITHUB_IP_BLOCKED_HOSTS
     no_open = args.no_open or is_ci
 
     # Batch studio URL file mode (--url-file or default inputstudiolink.txt when no single query given)
