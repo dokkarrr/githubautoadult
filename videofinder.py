@@ -986,6 +986,8 @@ function init() {{
         </div>
         ${{dl.url ? `<div class="murl">URL: <a href="${{esc(dl.url)}}" target="_blank" style="color:var(--accent2);">${{esc(dl.url)}}</a></div>` : ""}}
         ${{dl.filename ? `<div style="font-size:13px; color:#6ee7b7; word-break:break-all;">Saved to: <strong>${{esc(dl.filename)}}</strong></div>` : ""}}
+        ${{dl.voe_url ? `<div style="font-size:13px; color:#93c5fd; margin-top:4px; word-break:break-all;">VOE.sx Embed: <a href="${{esc(dl.voe_url)}}" target="_blank" style="color:#93c5fd;"><strong>${{esc(dl.voe_url)}}</strong></a> ${{dl.voe_speed_mib_s ? `(${{dl.voe_speed_mib_s}} MiB/s)` : ""}}</div>` : ""}}
+        ${{dl.voe_error ? `<div style="font-size:12px; color:#fca5a5; margin-top:4px;">VOE upload error: ${{esc(dl.voe_error)}}</div>` : ""}}
         ${{dl.message ? `<div style="font-size:12px; color:var(--muted); margin-top:4px;">${{esc(dl.message)}}</div>` : ""}}
       </div>`;
   }}
@@ -1121,6 +1123,8 @@ def auto_download_best_match(
     keep_warp: bool = False,
     connections: int = 8,
     skip_hosts: set[str] | None = None,
+    query: QueryInput | None = None,
+    upload_voe: bool = True,
 ) -> dict:
     """Download the highest-accuracy match via adult.py, falling back down the shortlist if a host fails."""
     blocked = {h.lower().lstrip("www.") for h in (skip_hosts if skip_hosts is not None else SKIP_DOWNLOAD_HOSTS) if h}
@@ -1178,6 +1182,30 @@ def auto_download_best_match(
             )
             attempts.append({"rank": rank, "url": cand_url, "ok": res["ok"], "error": res.get("error")})
             if res["ok"]:
+                final_file = res.get("filename")
+                # Rename downloaded file to exact original title + original upload date
+                orig_title = (query.title if query and query.title else "") or str(rec.get("title") or "")
+                orig_date = (query.upload_date if query and query.upload_date else "") or str(rec.get("upload_date") or "")
+                if final_file and orig_title:
+                    try:
+                        final_file = str(adult.rename_downloaded_file(final_file, orig_title, orig_date))
+                    except Exception as ren_exc:
+                        print(f"[!] Could not rename file: {ren_exc}", flush=True)
+
+                voe_info = {}
+                if upload_voe and not test and final_file:
+                    voe_res = adult.upload_to_voe(final_file)
+                    if voe_res.get("ok"):
+                        voe_info = {
+                            "voe_url": voe_res.get("embed_url"),
+                            "voe_watch_url": voe_res.get("watch_url"),
+                            "voe_code": voe_res.get("file_code"),
+                            "voe_speed_mib_s": voe_res.get("speed_mib_s"),
+                        }
+                    else:
+                        print(f"[!] VOE upload failed: {voe_res.get('error')}", flush=True)
+                        voe_info = {"voe_error": voe_res.get("error")}
+
                 return {
                     "status": "DOWNLOADED",
                     "match_rank": rank,
@@ -1185,9 +1213,10 @@ def auto_download_best_match(
                     "confidence": match.get("confidence"),
                     "match_url": rec.get("url"),
                     "url": cand_url,
-                    "filename": res.get("filename"),
+                    "filename": final_file,
                     "used_warp": res.get("used_warp", False),
                     "attempts": attempts,
+                    **voe_info,
                 }
             if res.get("code") == 130:
                 return {
@@ -1255,6 +1284,7 @@ def main() -> int:
     parser.add_argument("--keep-warp", action="store_true", help="Keep Cloudflare WARP connected after downloading")
     parser.add_argument("-c", "--connections", type=int, default=8, help="Parallel download connections in adult.py (default: 8)")
     parser.add_argument("--skip-host", action="append", default=[], help="Additional host(s) to skip during auto-download (pornx.to is skipped by default)")
+    parser.add_argument("--no-voe", action="store_true", help="Skip automatic VOE.sx upload after downloading")
     args = parser.parse_args()
 
     skip_hosts = set(SKIP_DOWNLOAD_HOSTS) | {h.strip().lower() for h in args.skip_host if h.strip()}
@@ -1353,6 +1383,8 @@ def _run_single_query(args: argparse.Namespace, skip_hosts: set[str], no_open: b
             keep_warp=args.keep_warp,
             connections=args.connections,
             skip_hosts=skip_hosts,
+            query=query,
+            upload_voe=not args.no_voe,
         )
         out_html = render_html_report(query, matches, stats, args.html_out, download_info=download_info)
         print(f"\n[+] Updated HTML Web UI with download status ({download_info.get('status')}): {out_html}")
@@ -1370,6 +1402,9 @@ def _run_single_query(args: argparse.Namespace, skip_hosts: set[str], no_open: b
             fh.write(f"status={download_info.get('status', '')}\n")
             fh.write(f"match_url={download_info.get('url', '')}\n")
             fh.write(f"downloaded_file={download_info.get('filename') or ''}\n")
+            if download_info.get("voe_url"):
+                fh.write(f"voe_url={download_info['voe_url']}\n")
+                fh.write(f"voe_code={download_info.get('voe_code', '')}\n")
 
     gh_sum = os.getenv("GITHUB_STEP_SUMMARY")
     if gh_sum:
@@ -1385,6 +1420,10 @@ def _run_single_query(args: argparse.Namespace, skip_hosts: set[str], no_open: b
                 lines.append(f"- **URL:** {download_info['url']}")
             if download_info.get("filename"):
                 lines.append(f"- **Saved file:** `{download_info['filename']}`")
+            if download_info.get("voe_url"):
+                lines.append(f"- **VOE.sx Embed:** {download_info['voe_url']} ({download_info.get('voe_speed_mib_s', '')} MiB/s)")
+            if download_info.get("voe_error"):
+                lines.append(f"- **VOE.sx Error:** `{download_info['voe_error']}`")
         with open(gh_sum, "a", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
 

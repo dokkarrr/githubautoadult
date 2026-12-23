@@ -22,6 +22,7 @@ from yt_dlp.extractor.common import InfoExtractor
 from yt_dlp.extractor.txxx import decode_base64 as txxx_decode_base64
 
 DEFAULT_WARP_CLI = r"C:\Program Files\Cloudflare\Cloudflare WARP\warp-cli.exe"
+VOE_API_KEY = os.getenv("VOE_API_KEY", "K5npPDVzWDk6TVmDXmPnnCuOPVYvFBjA05dqDrBzUW3cnVhOFyvXi28aqer7sM3h")
 BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -1601,6 +1602,133 @@ def _load_urls_from_file(path: Path) -> list[str]:
         seen.add(u)
         urls.append(u)
     return urls
+
+
+def sanitize_filename(name: str, max_len: int = 180) -> str:
+    """Clean a title into a safe cross-platform filename preserving the original text."""
+    cleaned = re.sub(r'[\\/:*?"<>|\r\n\t]+', " ", (name or "").strip())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    return (cleaned[:max_len].rstrip(" .")) or "video"
+
+
+def build_exact_filename(title: str, upload_date: str = "", ext: str = ".mp4") -> str:
+    """Format '<Original Title> (<upload_date>).mp4'."""
+    t = sanitize_filename(title)
+    d = sanitize_filename(upload_date, max_len=40) if upload_date else ""
+    if d and d.lower() not in t.lower():
+        base = f"{t} ({d})"
+    else:
+        base = t
+    if not ext.startswith("."):
+        ext = "." + ext
+    return f"{base}{ext}"
+
+
+def rename_downloaded_file(current_path: str | Path, title: str, upload_date: str = "") -> Path:
+    """Rename a downloaded video to '<Original Title> (<upload_date>).<ext>'."""
+    src = Path(current_path)
+    if not src.is_file() or not title:
+        return src
+    target_name = build_exact_filename(title, upload_date=upload_date, ext=src.suffix or ".mp4")
+    dst = src.with_name(target_name)
+    if dst == src:
+        return src
+    if dst.exists():
+        stem, suf = dst.stem, dst.suffix
+        for i in range(2, 100):
+            cand = src.with_name(f"{stem} ({i}){suf}")
+            if not cand.exists():
+                dst = cand
+                break
+    os.replace(src, dst)
+    print(f"[+] Renamed downloaded file to: {dst}")
+    return dst
+
+
+def upload_to_voe(file_path: str | Path, api_key: str = VOE_API_KEY) -> dict:
+    """High-speed streaming upload to VOE.sx using curl (with requests fallback)."""
+    fp = Path(file_path)
+    if not fp.is_file():
+        return {"ok": False, "error": f"File not found: {fp}"}
+    if not api_key:
+        return {"ok": False, "error": "VOE API key is empty"}
+
+    try:
+        r = requests.get(
+            f"https://voe.sx/api/upload/server?key={api_key}",
+            headers={"User-Agent": BROWSER_UA},
+            timeout=20,
+        )
+        r.raise_for_status()
+        srv_data = r.json()
+        upload_url = srv_data.get("result")
+        if not upload_url:
+            return {"ok": False, "error": f"VOE upload server missing in response: {srv_data}"}
+    except Exception as exc:
+        return {"ok": False, "error": f"Failed to get VOE upload server: {exc}"}
+
+    size_mb = fp.stat().st_size / (1024 * 1024)
+    print(f"[voe-upload] Uploading {fp.name} ({size_mb:.2f} MiB) to VOE.sx...", flush=True)
+    t0 = time.time()
+
+    curl_bin = shutil.which("curl") or shutil.which("curl.exe")
+    raw_resp = ""
+    try:
+        if curl_bin:
+            cmd = [
+                curl_bin,
+                "-sS",
+                "--http1.1",
+                "-F", f"key={api_key}",
+                "-F", f"file=@{str(fp)};filename={fp.name}",
+                upload_url,
+            ]
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=3600, check=False)
+            if proc.returncode != 0:
+                return {"ok": False, "error": f"curl upload failed ({proc.returncode}): {(proc.stderr or proc.stdout)[:300]}"}
+            raw_resp = (proc.stdout or "").strip()
+        else:
+            with fp.open("rb") as fh:
+                up = requests.post(
+                    upload_url,
+                    data={"key": api_key},
+                    files={"file": (fp.name, fh, "video/mp4")},
+                    headers={"User-Agent": BROWSER_UA},
+                    timeout=3600,
+                )
+                up.raise_for_status()
+                raw_resp = up.text.strip()
+
+        data = json.loads(raw_resp)
+    except Exception as exc:
+        return {"ok": False, "error": f"VOE upload error: {exc} | raw={raw_resp[:200]}"}
+
+    elapsed = max(0.1, time.time() - t0)
+    speed_mb = size_mb / elapsed
+
+    file_code = None
+    if isinstance(data, dict):
+        if isinstance(data.get("file"), dict):
+            file_code = data["file"].get("file_code")
+        elif isinstance(data.get("files"), list) and data["files"]:
+            file_code = data["files"][0].get("file_code")
+        file_code = file_code or data.get("file_code") or (data.get("result") if isinstance(data.get("result"), str) else None)
+
+    if not file_code:
+        return {"ok": False, "error": f"VOE upload did not return file_code: {data}"}
+
+    embed_url = f"https://voe.sx/e/{file_code}"
+    watch_url = f"https://voe.sx/{file_code}"
+    print(f"[voe-upload] Uploaded in {elapsed:.1f}s ({speed_mb:.2f} MiB/s) -> {embed_url}", flush=True)
+    return {
+        "ok": True,
+        "file_code": file_code,
+        "embed_url": embed_url,
+        "watch_url": watch_url,
+        "elapsed_sec": round(elapsed, 1),
+        "speed_mib_s": round(speed_mb, 2),
+        "raw": data,
+    }
 
 
 def main() -> int:
