@@ -1,6 +1,8 @@
 name: Auto Adult Downloader
 
 on:
+  schedule:
+    - cron: "*/10 * * * *"   # auto-run every 10 minutes
   workflow_dispatch:
     inputs:
       mode:
@@ -53,6 +55,10 @@ permissions:
   actions: write
   contents: write
 
+concurrency:
+  group: auto-adult-downloader
+  cancel-in-progress: false
+
 jobs:
   download:
     runs-on: ubuntu-latest
@@ -79,7 +85,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run Direct Download (adult.py)
-        if: ${{ inputs.mode == 'direct' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'direct' }}
         env:
           PROXY_URL: ${{ secrets.PROXY_URL }}
         run: |
@@ -101,8 +107,84 @@ jobs:
           fi
           python adult.py "${ARGS[@]}" "${{ inputs.url }}"
 
+      - name: Run Scheduled Auto-Match & VOE Upload (zankabanka/adultupdater_output.json)
+        if: ${{ github.event_name == 'schedule' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NA_DB_TOKEN: ${{ secrets.NA_DB_TOKEN }}
+          PROXIES: ${{ secrets.PROXIES }}
+          PROXY_URL: ${{ secrets.PROXY_URL }}
+        run: |
+          python - <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+
+          json_path = Path("zankabanka/adultupdater_output.json")
+          if not json_path.exists():
+              print("No zankabanka/adultupdater_output.json found — skipping.")
+              sys.exit(0)
+
+          data = json.loads(json_path.read_text(encoding="utf-8"))
+          items = data.get("items") or []
+          if not items:
+              print("zankabanka/adultupdater_output.json has 0 items — skipping.")
+              sys.exit(0)
+
+          done_file = Path("alreadydownloaduploadedurls.txt")
+          done_urls = set()
+          if done_file.exists():
+              done_urls = {l.strip() for l in done_file.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()}
+
+          proxy = os.environ.get("PROXY_URL", "").strip()
+          print(f"Processing {len(items)} item(s) from {json_path} ({len(done_urls)} already done)")
+
+          for idx, item in enumerate(items, 1):
+              url = (item.get("url") or "").strip()
+              if not url or url in done_urls:
+                  print(f"[{idx}/{len(items)}] SKIP (already done or empty): {url}")
+                  continue
+
+              studio = (item.get("studio") or "").lower()
+              url_low = url.lower()
+              is_na_or_bz = (
+                  "naughtyamerica.com" in url_low
+                  or "naughty america" in studio
+                  or "brazzers.com" in url_low
+                  or "brazzers" in studio
+              )
+
+              cmd = [
+                  sys.executable, "videofinder.py",
+                  "--no-open",
+                  "--no-warp",
+                  "--download-dir", "downloads",
+                  "-f", "bestvideo+bestaudio/best",
+                  "-c", "8",
+                  "--cleanup-every", "10",
+                  "--url", url,
+              ]
+
+              if not is_na_or_bz:
+                  models = ", ".join(str(m).strip() for m in (item.get("models") or []) if str(m).strip())
+                  title = (item.get("title") or "").strip()
+                  if models:
+                      cmd.extend(["--models", models])
+                  if title:
+                      cmd.extend(["--title", title])
+                  print(f"[{idx}/{len(items)}] MATCH (from JSON info): {url}")
+              else:
+                  print(f"[{idx}/{len(items)}] DEFAULT LOGIC (NA/Brazzers): {url}")
+
+              if proxy:
+                  cmd.extend(["--proxy", proxy])
+
+              rc = subprocess.call(cmd)
+              if rc != 0:
+                  print(f"  [warn] videofinder.py exited {rc} for {url}")
+          PY
+
       - name: Run Video Finder + Auto-Download (videofinder.py)
-        if: ${{ inputs.mode == 'videofinder' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'videofinder' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NA_DB_TOKEN: ${{ secrets.NA_DB_TOKEN }}
