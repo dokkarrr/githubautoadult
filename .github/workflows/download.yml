@@ -161,18 +161,7 @@ jobs:
                   except Exception as exc:
                       print(f"[warn] Could not read {jf}: {exc}")
 
-          # 2. Read all *.json files in dailysitemap/
-          ds_dir = Path("dailysitemap")
-          if ds_dir.exists():
-              for jf in sorted(ds_dir.glob("*.json")):
-                  try:
-                      data = json.loads(jf.read_text(encoding="utf-8"))
-                      raw = data.get("items") if isinstance(data, dict) else (data if isinstance(data, list) else [])
-                      add_items(str(jf), raw or [])
-                  except Exception as exc:
-                      print(f"[warn] Could not read {jf}: {exc}")
-
-          # 3. Read inputstudiolink.txt (one URL per line)
+          # 2. Read inputstudiolink.txt first (fast, high priority)
           inl = Path("inputstudiolink.txt")
           if inl.exists():
               raw_lines = [
@@ -181,6 +170,17 @@ jobs:
                   if l.strip() and not l.strip().startswith("#") and l.strip().startswith(("http://", "https://"))
               ]
               add_items("inputstudiolink.txt", raw_lines)
+
+          # 3. Read newest 20 pending items from each dailysitemap/*.json (prevents loading 750MB+ into one run)
+          ds_dir = Path("dailysitemap")
+          if ds_dir.exists():
+              for jf in sorted(ds_dir.glob("*.json")):
+                  try:
+                      data = json.loads(jf.read_text(encoding="utf-8"))
+                      raw = data.get("items") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+                      add_items(str(jf), (raw or [])[:20])
+                  except Exception as exc:
+                      print(f"[warn] Could not read {jf}: {exc}")
 
           print(f"Total pending queue: {len(queue)} item(s) ({len(done_urls)} already done)")
           if not queue:
