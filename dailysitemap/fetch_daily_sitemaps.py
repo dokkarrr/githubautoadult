@@ -144,7 +144,7 @@ def _is_video_url(url: str, host: str = "") -> bool:
     return any(k in path.lower() for k in ("/video/", "/videos/", "/watch/", "/movies/", "/hd-porn/"))
 
 
-def _load_existing(path: Path) -> dict[str, dict]:
+def _load_existing(path: Path, host: str, min_date: str, english_only: bool) -> dict[str, dict]:
     existing: dict[str, dict] = {}
     if not path.is_file():
         return existing
@@ -154,9 +154,15 @@ def _load_existing(path: Path) -> dict[str, dict]:
                 continue
             try:
                 rec = json.loads(line.strip().rstrip(","))
-                u = rec.get("url")
-                if u and str(rec.get("lastmod") or "") >= MIN_DATE:
-                    existing[u] = rec
+                u = str(rec.get("url") or "").strip()
+                lm = str(rec.get("lastmod") or "")
+                if not u or lm < min_date:
+                    continue
+                if not _is_video_url(u, host):
+                    continue
+                if english_only and LANG_PREFIX_RE.match(urlparse(u).path or ""):
+                    continue
+                existing[u] = rec
             except Exception:
                 continue
     return existing
@@ -202,7 +208,7 @@ def _collect_site(
 ) -> tuple[str, int, int]:
     session = requests.Session()
     out_path = OUT_DIR / f"{name}.json"
-    records_by_url = _load_existing(out_path)
+    records_by_url = _load_existing(out_path, name, min_date, english_only)
     before = len(records_by_url)
 
     try:
