@@ -376,11 +376,11 @@ def _collect_site(
                 "no": 0,
                 "title": title,
                 "url": u,
+                "scene_id": (re.search(r"/(\d{4,})/", u) or re.search(r"-(\d{4,})(?:/|$)", u)).group(1) if (re.search(r"/(\d{4,})/", u) or re.search(r"-(\d{4,})(?:/|$)", u)) else "",
                 "upload_date": _format_upload_date(lm) if lm else "",
-                "lastmod": lm,
-                "host": name,
-                "image": (_imgs := _extract_images(block))[0] if _imgs else "",
-                "images": _imgs,
+                "subsite": name,
+                "models": [],
+                "thumbnail": (_imgs := _extract_images(block))[0] if _imgs else "",
             }
             if max_per_site and (len(records_by_url) - before) >= max_per_site:
                 break
