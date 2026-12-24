@@ -46,6 +46,7 @@ USER_AGENT = (
 )
 DEFAULT_STUDIO_URL_FILE = "inputstudiolink.txt"
 DEFAULT_DONE_URL_FILE = "alreadydownloaduploadedurls.txt"
+DEFAULT_ERROR_URL_FILE = "errors_facing_urls.txt"
 NA_DB_URL = os.getenv("NA_DB_URL", "https://raw.githubusercontent.com/dokkarrr/adultinfo/refs/heads/main/naughtyamerica.json")
 NA_DB_TOKEN = os.getenv("NA_DB_TOKEN", "")
 
@@ -1328,6 +1329,47 @@ def _sync_done_file_to_github(path: Path) -> None:
         print(f"[!] GitHub sync for {path.name} skipped: {exc}", flush=True)
 
 
+def _classify_download_error(attempts: list[dict], fallback_msg: str = "") -> tuple[str, str]:
+    """Classify failed attempts into VIDEO_STREAM_EXTRACTION_FAILED or DOWNLOAD_FAILED."""
+    errors = [str(a.get("error") or "") for a in (attempts or []) if a.get("error")]
+    joined = " | ".join(errors) if errors else fallback_msg
+    low = joined.lower()
+    extract_hints = (
+        "unsupported url",
+        "could not extract",
+        "no playable",
+        "no video formats",
+        "could not find",
+        "could not locate",
+        "player.php",
+        "embed iframe not found",
+        "extractorerror",
+    )
+    if any(h in low for h in extract_hints):
+        return "VIDEO_STREAM_EXTRACTION_FAILED", joined[:220]
+    return "DOWNLOAD_FAILED", joined[:220]
+
+
+def append_error_url(
+    path: Path,
+    error_type: str,
+    studio_url: str,
+    match_url: str = "",
+    detail: str = "",
+) -> None:
+    """Record a failed URL into errors_facing_urls.txt in '<main_url> + <matched_url> = <reason>' format."""
+    if not path.exists():
+        path.write_text("# Format: main inputed url + matched downloaded url = reason of failure or error\n", encoding="utf-8")
+    main_u = (studio_url or "none").strip()
+    matched_u = (match_url or "none").strip()
+    clean_detail = re.sub(r"\s+", " ", str(detail or "")).strip()[:220]
+    reason = f"{error_type}: {clean_detail}" if clean_detail else error_type
+    line = f"{main_u} + {matched_u} = {reason}"
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(line + "\n")
+    print(f"[!] Logged error in {path.name}: {line}", flush=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="4-stage universal video finder across sitemap .json files + adult.py auto-downloader.")
     parser.add_argument("--query-json", default="", help="Path to JSON file with query metadata")
@@ -1367,6 +1409,7 @@ def main() -> int:
     parser.add_argument("--skip-host", action="append", default=[], help="Additional host(s) to skip during auto-download (pornx.to is skipped by default)")
     parser.add_argument("--no-voe", action="store_true", help="Skip automatic VOE.sx upload after downloading")
     parser.add_argument("--done-file", type=Path, default=Path(__file__).with_name(DEFAULT_DONE_URL_FILE), help=f"File tracking already downloaded+VOE uploaded URLs (default: {DEFAULT_DONE_URL_FILE})")
+    parser.add_argument("--error-file", type=Path, default=Path(__file__).with_name(DEFAULT_ERROR_URL_FILE), help=f"File tracking URLs that faced extraction/download/upload errors (default: {DEFAULT_ERROR_URL_FILE})")
     parser.add_argument("--cleanup-every", type=int, default=10, help="After N completed downloads+VOE uploads, delete local videos & clean completed GitHub runs/artifacts/logs (default: 10; 0 to disable)")
     args = parser.parse_args()
 
@@ -1448,9 +1491,8 @@ def main() -> int:
                 _rc, dl_info = _run_single_query(args_copy, skip_hosts=skip_hosts, no_open=no_open)
                 if dl_info and dl_info.get("status") == "DOWNLOADED":
                     fn = dl_info.get("filename")
-                    urls_to_record = [s_url, dl_info.get("url") or "", dl_info.get("match_url") or ""]
                     if dl_info.get("voe_url"):
-                        append_done_urls(done_file, urls_to_record)
+                        append_done_urls(done_file, [s_url])
                         voe_log.append({
                             "studio_url": s_url,
                             "match_url": dl_info.get("url"),
@@ -1461,23 +1503,77 @@ def main() -> int:
                         voe_log_path.write_text(json.dumps(voe_log, indent=2, ensure_ascii=False), encoding="utf-8")
                         if fn:
                             completed_batch_files.append(Path(fn))
+                    elif dl_info.get("voe_error"):
+                        append_error_url(
+                            args.error_file,
+                            "DOWNLOAD_COMPLETE_UPLOAD_FAILED",
+                            s_url,
+                            match_url=dl_info.get("url") or "",
+                            detail=str(dl_info.get("voe_error") or ""),
+                        )
                     elif args.no_voe and fn:
-                        append_done_urls(done_file, urls_to_record)
+                        append_done_urls(done_file, [s_url])
                         completed_batch_files.append(Path(fn))
 
                     if args.cleanup_every > 0 and len(completed_batch_files) >= args.cleanup_every:
                         print(f"\n[+] Reached {len(completed_batch_files)} completed downloads+uploads -> running batch cleanup...", flush=True)
                         _flush_cleanup(completed_batch_files)
+                elif not args.no_download:
+                    st = (dl_info or {}).get("status", "")
+                    if st == "FAILED":
+                        err_type, detail = _classify_download_error(
+                            (dl_info or {}).get("attempts") or [],
+                            str((dl_info or {}).get("message") or ""),
+                        )
+                        last_att = ((dl_info or {}).get("attempts") or [{}])[-1]
+                        append_error_url(
+                            args.error_file,
+                            err_type,
+                            s_url,
+                            match_url=str(last_att.get("url") or ""),
+                            detail=detail,
+                        )
+                    elif st in ("SKIPPED", ""):
+                        append_error_url(
+                            args.error_file,
+                            "NO_MATCH_FOUND",
+                            s_url,
+                            detail=str((dl_info or {}).get("message") or "No eligible match found in sitemaps"),
+                        )
             except KeyboardInterrupt:
                 raise
             except Exception as exc:
+                append_error_url(args.error_file, "UNEXPECTED_ERROR", s_url, detail=str(exc))
                 print(f"[!] Unexpected error on {s_url}: {exc} — skipping and continuing batch...", flush=True)
                 continue
         return 0
 
     rc, dl_info = _run_single_query(args, skip_hosts=skip_hosts, no_open=no_open)
-    if dl_info and dl_info.get("status") == "DOWNLOADED" and (dl_info.get("voe_url") or args.no_voe):
-        append_done_urls(args.done_file, [args.url or "", dl_info.get("url") or "", dl_info.get("match_url") or ""])
+    if dl_info and dl_info.get("status") == "DOWNLOADED":
+        if dl_info.get("voe_url") or args.no_voe:
+            if args.url:
+                append_done_urls(args.done_file, [args.url])
+        elif dl_info.get("voe_error"):
+            append_error_url(
+                args.error_file,
+                "DOWNLOAD_COMPLETE_UPLOAD_FAILED",
+                args.url or "",
+                match_url=dl_info.get("url") or "",
+                detail=str(dl_info.get("voe_error") or ""),
+            )
+    elif not args.no_download and (dl_info or {}).get("status") == "FAILED":
+        err_type, detail = _classify_download_error(
+            (dl_info or {}).get("attempts") or [],
+            str((dl_info or {}).get("message") or ""),
+        )
+        last_att = ((dl_info or {}).get("attempts") or [{}])[-1]
+        append_error_url(
+            args.error_file,
+            err_type,
+            args.url or "",
+            match_url=str(last_att.get("url") or ""),
+            detail=detail,
+        )
     return rc
 
 

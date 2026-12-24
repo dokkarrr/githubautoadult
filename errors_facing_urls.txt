@@ -1,0 +1,1 @@
+# Format: main inputed url + matched downloaded url = reason of failure or error
