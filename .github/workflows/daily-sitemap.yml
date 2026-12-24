@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       min_date:
-        description: "Minimum lastmod date (YYYY-MM-DD)"
+        description: "Minimum lastmod date (YYYY-MM-DD; leave empty to grab ALL dates)"
         type: string
         required: false
-        default: "2026-12-01"
+        default: ""
       max_date:
         description: "Optional maximum lastmod date (YYYY-MM-DD, empty = continuous)"
         type: string
@@ -51,9 +51,14 @@ jobs:
       - name: Install requests
         run: pip install -q requests
 
-      - name: Fetch daily sitemaps (>= 2026-12-01)
+      - name: Fetch sitemaps (daily cron = today only; manual = all dates unless min_date set)
         run: |
-          ARGS=(--min-date "${{ inputs.min_date || '2026-12-01' }}")
+          ARGS=()
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            ARGS+=(--today-only)
+          elif [ -n "${{ inputs.min_date }}" ]; then
+            ARGS+=(--min-date "${{ inputs.min_date }}")
+          fi
           if [ -n "${{ inputs.max_date }}" ]; then ARGS+=(--max-date "${{ inputs.max_date }}"); fi
           if [ -n "${{ inputs.sites }}" ]; then ARGS+=(--sites "${{ inputs.sites }}"); fi
           if [ -n "${{ inputs.include }}" ]; then ARGS+=(--include "${{ inputs.include }}"); fi

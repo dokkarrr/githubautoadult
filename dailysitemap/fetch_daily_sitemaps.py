@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timezone
 import gzip
 import json
 import re
@@ -16,7 +16,8 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 import requests
 
-MIN_DATE = "2026-12-01"
+MIN_DATE = ""  # Empty = no date limit (grab all video URLs)
+MAX_FILE_BYTES = 95 * 1024 * 1024  # 95 MiB safe ceiling under GitHub's 100 MB limit
 OUT_DIR = Path(__file__).resolve().parent
 
 UA = (
@@ -144,28 +145,98 @@ def _is_video_url(url: str, host: str = "") -> bool:
     return any(k in path.lower() for k in ("/video/", "/videos/", "/watch/", "/movies/", "/hd-porn/"))
 
 
-def _load_existing(path: Path, host: str, min_date: str, english_only: bool) -> dict[str, dict]:
+def _site_base(name: str) -> str:
+    """Short stem for split files, e.g. 'xozilla.com' -> 'xozilla'."""
+    return name.split(".")[0]
+
+
+def _existing_paths_for_site(name: str) -> list[Path]:
+    base = _site_base(name)
+    paths: list[Path] = []
+    single = OUT_DIR / f"{name}.json"
+    if single.is_file():
+        paths.append(single)
+    for p in sorted(OUT_DIR.glob(f"{base}[0-9]*.json")):
+        if re.fullmatch(rf"{re.escape(base)}\d+\.json", p.name):
+            paths.append(p)
+    return paths
+
+
+def _load_existing(name: str, min_date: str, english_only: bool) -> dict[str, dict]:
     existing: dict[str, dict] = {}
-    if not path.is_file():
-        return existing
-    with path.open("r", encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            if "{" not in line:
-                continue
-            try:
-                rec = json.loads(line.strip().rstrip(","))
-                u = str(rec.get("url") or "").strip()
-                lm = str(rec.get("lastmod") or "")
-                if not u or lm < min_date:
+    for path in _existing_paths_for_site(name):
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if "{" not in line:
                     continue
-                if not _is_video_url(u, host):
+                try:
+                    rec = json.loads(line.strip().rstrip(","))
+                    u = str(rec.get("url") or "").strip()
+                    lm = str(rec.get("lastmod") or "")
+                    if not u:
+                        continue
+                    if min_date and lm and lm < min_date:
+                        continue
+                    if not _is_video_url(u, name):
+                        continue
+                    if english_only and LANG_PREFIX_RE.match(urlparse(u).path or ""):
+                        continue
+                    existing[u] = rec
+                except Exception:
                     continue
-                if english_only and LANG_PREFIX_RE.match(urlparse(u).path or ""):
-                    continue
-                existing[u] = rec
-            except Exception:
-                continue
     return existing
+
+
+def _write_split_json(name: str, ordered: list[dict], max_bytes: int = MAX_FILE_BYTES) -> list[Path]:
+    """Write records to <name>.json, or split into <base>1.json, <base>2.json, ... if > max_bytes."""
+    for old in _existing_paths_for_site(name):
+        try:
+            old.unlink()
+        except Exception:
+            pass
+    if not ordered:
+        return []
+
+    encoded_lines = [json.dumps(r, ensure_ascii=False).encode("utf-8") for r in ordered]
+    total_bytes = sum(len(b) + 2 for b in encoded_lines) + 6
+
+    if total_bytes <= max_bytes:
+        out_path = OUT_DIR / f"{name}.json"
+        with out_path.open("wb") as fh:
+            fh.write(b"[\n")
+            fh.write(b",\n".join(encoded_lines))
+            fh.write(b"\n]\n")
+        return [out_path]
+
+    base = _site_base(name)
+    written: list[Path] = []
+    part_idx = 1
+    chunk: list[bytes] = []
+    chunk_bytes = 6
+
+    for line_b in encoded_lines:
+        need = len(line_b) + 2
+        if chunk and (chunk_bytes + need) > max_bytes:
+            p = OUT_DIR / f"{base}{part_idx}.json"
+            with p.open("wb") as fh:
+                fh.write(b"[\n")
+                fh.write(b",\n".join(chunk))
+                fh.write(b"\n]\n")
+            written.append(p)
+            part_idx += 1
+            chunk = []
+            chunk_bytes = 6
+        chunk.append(line_b)
+        chunk_bytes += need
+
+    if chunk:
+        p = OUT_DIR / f"{base}{part_idx}.json"
+        with p.open("wb") as fh:
+            fh.write(b"[\n")
+            fh.write(b",\n".join(chunk))
+            fh.write(b"\n]\n")
+        written.append(p)
+    return written
 
 
 LANG_PREFIX_RE = re.compile(r"^/(?:de|fr|es|nl|it|pt|ru|pl|ja|zh|tr|sv|ko|ar|cs|hu)/", re.I)
@@ -181,9 +252,11 @@ def _passes_filters(
     exclude_terms: list[str],
     english_only: bool,
 ) -> bool:
-    if lastmod < min_date:
+    if min_date and lastmod and lastmod < min_date:
         return False
-    if max_date and lastmod > max_date:
+    if min_date and not lastmod:
+        return False
+    if max_date and lastmod and lastmod > max_date:
         return False
     if english_only and LANG_PREFIX_RE.match(urlparse(url).path or ""):
         return False
@@ -207,8 +280,7 @@ def _collect_site(
     english_only: bool,
 ) -> tuple[str, int, int]:
     session = requests.Session()
-    out_path = OUT_DIR / f"{name}.json"
-    records_by_url = _load_existing(out_path, name, min_date, english_only)
+    records_by_url = _load_existing(name, min_date, english_only)
     before = len(records_by_url)
 
     try:
@@ -229,16 +301,16 @@ def _collect_site(
                 continue
             lm_m = LASTMOD_RE.search(block)
             lm = lm_m.group(1) if lm_m else ""
-            # Only follow child sitemaps updated >= min_date (or without lastmod)
-            if lm and lm < min_date:
+            # Only follow child sitemaps updated >= min_date (when min_date is set)
+            if min_date and lm and lm < min_date:
                 continue
             child_urls.append(loc_url)
         # If explicit video sitemaps exist in the index, keep only those
         vid_only = [u for u in child_urls if any(k in u.lower() for k in ("video", "movie", "post-sitemap"))]
         if vid_only:
             child_urls = vid_only
-        # Prefer newest/most recent sitemaps (often at start or end)
-        if len(child_urls) > max_child_sitemaps:
+        # Cap child sitemaps only when max_child_sitemaps > 0
+        if max_child_sitemaps > 0 and len(child_urls) > max_child_sitemaps:
             half = max_child_sitemaps // 2
             child_urls = child_urls[:half] + child_urls[-(max_child_sitemaps - half):]
     else:
@@ -254,10 +326,10 @@ def _collect_site(
         for m in URL_BLOCK_RE.finditer(xml):
             block = m.group(1)
             loc_m = LOC_RE.search(block)
-            lm_m = LASTMOD_RE.search(block)
-            if not loc_m or not lm_m:
+            if not loc_m:
                 continue
-            lm = lm_m.group(1)
+            lm_m = LASTMOD_RE.search(block)
+            lm = lm_m.group(1) if lm_m else ""
             u = loc_m.group(1).strip()
             if not _is_video_url(u, name) or u in records_by_url:
                 continue
@@ -269,26 +341,22 @@ def _collect_site(
                 "no": 0,
                 "title": title,
                 "url": u,
-                "upload_date": _format_upload_date(lm),
+                "upload_date": _format_upload_date(lm) if lm else "",
                 "lastmod": lm,
                 "host": name,
             }
             if max_per_site and (len(records_by_url) - before) >= max_per_site:
                 break
 
-    # Sort newest first and write clean one-record-per-line JSON
+    # Sort newest first and write clean JSON (auto-splitting if > 95 MiB)
     ordered = sorted(records_by_url.values(), key=lambda r: (r.get("lastmod", ""), r.get("url", "")), reverse=True)
     for idx, rec in enumerate(ordered, start=1):
         rec["no"] = idx
 
-    if ordered:
-        with out_path.open("w", encoding="utf-8") as fh:
-            fh.write("[\n")
-            fh.write(",\n".join(json.dumps(r, ensure_ascii=False) for r in ordered))
-            fh.write("\n]\n")
-
+    written = _write_split_json(name, ordered)
     added = len(ordered) - before
-    print(f"[OK] {name}: total={len(ordered):,} (+{added:,} new, >= {min_date})", flush=True)
+    files_note = ", ".join(p.name for p in written) if written else "none"
+    print(f"[OK] {name}: total={len(ordered):,} (+{added:,} new) -> {files_note}", flush=True)
     return name, len(ordered), added
 
 
@@ -298,17 +366,21 @@ def _split_csv(val: str) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Fetch daily sitemaps (>= 2026-12-01) into dailysitemap/*.json with filtering")
-    parser.add_argument("--min-date", default=MIN_DATE, help=f"Minimum YYYY-MM-DD lastmod date (default: {MIN_DATE})")
+    parser.add_argument("--min-date", default=MIN_DATE, help="Minimum YYYY-MM-DD lastmod date (default: empty = all dates)")
     parser.add_argument("--max-date", default="", help="Optional maximum YYYY-MM-DD lastmod date (empty = continuous future dates)")
+    parser.add_argument("--today-only", action="store_true", help="Only fetch URLs with lastmod >= today's UTC date (used by daily cron)")
     parser.add_argument("--sites", default="", help="Comma-separated sites to include (empty = all)")
     parser.add_argument("--exclude-sites", default="", help="Comma-separated sites to skip")
     parser.add_argument("--include", default="", help="Comma-separated keywords/studios/models to include (e.g. brazzers,naughty america)")
     parser.add_argument("--exclude", default="", help="Comma-separated keywords to exclude (e.g. gay,trans,hentai)")
     parser.add_argument("--all-languages", action="store_true", help="Keep non-English language mirrors (/de/, /es/, /fr/, etc.)")
-    parser.add_argument("--max-child-sitemaps", type=int, default=20, help="Max child sitemaps per site index (default: 20)")
+    parser.add_argument("--max-child-sitemaps", type=int, default=0, help="Max child sitemaps per site index (0 = unlimited)")
     parser.add_argument("--max-per-site", type=int, default=0, help="Optional cap on new URLs per site (0 = unlimited)")
     parser.add_argument("--workers", type=int, default=4, help="Parallel site workers (default: 4)")
     args = parser.parse_args()
+
+    if args.today_only:
+        args.min_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
     inc_sites = set(_split_csv(args.sites))
     exc_sites = set(_split_csv(args.exclude_sites))
