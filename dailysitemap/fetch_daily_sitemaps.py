@@ -385,12 +385,35 @@ def _split_csv(val: str) -> list[str]:
     return [x.strip().lower() for x in (val or "").split(",") if x.strip()]
 
 
+def _parse_site_range(spec: str, total: int) -> set[int]:
+    """Parse 1-based site range like '1-3', '4-8', '1,3,5', or '1-3,7' into 0-based indices."""
+    idxs: set[int] = set()
+    for part in (spec or "").split(","):
+        p = part.strip()
+        if not p:
+            continue
+        if "-" in p:
+            a_s, b_s = p.split("-", 1)
+            if a_s.strip().isdigit() and b_s.strip().isdigit():
+                a, b = int(a_s.strip()), int(b_s.strip())
+                lo, hi = min(a, b), max(a, b)
+                for n in range(lo, hi + 1):
+                    if 1 <= n <= total:
+                        idxs.add(n - 1)
+        elif p.isdigit():
+            n = int(p)
+            if 1 <= n <= total:
+                idxs.add(n - 1)
+    return idxs
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Fetch daily sitemaps (>= 2026-12-01) into dailysitemap/*.json with filtering")
+    parser = argparse.ArgumentParser(description="Fetch daily sitemaps into dailysitemap/*.json with filtering")
     parser.add_argument("--min-date", default=MIN_DATE, help="Minimum YYYY-MM-DD lastmod date (default: empty = all dates)")
     parser.add_argument("--max-date", default="", help="Optional maximum YYYY-MM-DD lastmod date (empty = continuous future dates)")
     parser.add_argument("--today-only", action="store_true", help="Only fetch URLs with lastmod >= today's UTC date (used by daily cron)")
     parser.add_argument("--sites", default="", help="Comma-separated sites to include (empty = all)")
+    parser.add_argument("--site-range", default="", help="1-based site index range or list (e.g. '1-3', '4-8', '1,3,5')")
     parser.add_argument("--exclude-sites", default="", help="Comma-separated sites to skip")
     parser.add_argument("--include", default="", help="Comma-separated keywords/studios/models to include (e.g. brazzers,naughty america)")
     parser.add_argument("--exclude", default="", help="Comma-separated keywords to exclude (e.g. gay,trans,hentai)")
@@ -405,14 +428,17 @@ def main() -> int:
 
     inc_sites = set(_split_csv(args.sites))
     exc_sites = set(_split_csv(args.exclude_sites))
+    range_idxs = _parse_site_range(args.site_range, len(DAILY_SITEMAP_SOURCES))
     include_terms = _split_csv(args.include)
     exclude_terms = _split_csv(args.exclude)
     english_only = not args.all_languages
 
     sources = [
         (name, url)
-        for name, url in DAILY_SITEMAP_SOURCES
-        if (not inc_sites or name.lower() in inc_sites) and name.lower() not in exc_sites
+        for idx, (name, url) in enumerate(DAILY_SITEMAP_SOURCES)
+        if (not inc_sites or name.lower() in inc_sites)
+        and (not range_idxs or idx in range_idxs)
+        and name.lower() not in exc_sites
     ]
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)

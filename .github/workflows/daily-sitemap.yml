@@ -5,6 +5,33 @@ on:
     - cron: "0 2 * * *"
   workflow_dispatch:
     inputs:
+      site_select:
+        description: "Pick 'all' or a single site (manual run only)"
+        type: choice
+        default: all
+        options:
+          - all
+          - freepornvideos.xxx
+          - 4kporno.xxx
+          - fpo.xxx
+          - xxvideoss.org
+          - fullvideosporn.com
+          - xmegadrive.com
+          - xozilla.com
+          - porntrex.com
+          - eporner.com
+          - pornhd3x.tv
+          - watchporn.to
+      sites:
+        description: "Optional multiple sites comma-separated (e.g. fpo.xxx,porntrex.com,eporner.com)"
+        type: string
+        required: false
+        default: ""
+      site_range:
+        description: "Optional 1-based site range (e.g. 1-3, 4-8, 1,3,5 across the 11 sites)"
+        type: string
+        required: false
+        default: ""
       min_date:
         description: "Minimum lastmod date (YYYY-MM-DD; leave empty to grab ALL dates)"
         type: string
@@ -12,11 +39,6 @@ on:
         default: ""
       max_date:
         description: "Optional maximum lastmod date (YYYY-MM-DD, empty = continuous)"
-        type: string
-        required: false
-        default: ""
-      sites:
-        description: "Optional comma-separated sites to include (empty = all)"
         type: string
         required: false
         default: ""
@@ -51,18 +73,23 @@ jobs:
       - name: Install requests
         run: pip install -q requests
 
-      - name: Fetch sitemaps (daily cron = today only; manual = all dates unless min_date set)
+      - name: Fetch sitemaps (daily cron = today only; manual = single/multi/range/all)
         run: |
           ARGS=()
           if [ "${{ github.event_name }}" = "schedule" ]; then
             ARGS+=(--today-only)
-          elif [ -n "${{ inputs.min_date }}" ]; then
-            ARGS+=(--min-date "${{ inputs.min_date }}")
+          else
+            if [ -n "${{ inputs.min_date }}" ]; then ARGS+=(--min-date "${{ inputs.min_date }}"); fi
+            if [ -n "${{ inputs.max_date }}" ]; then ARGS+=(--max-date "${{ inputs.max_date }}"); fi
+            if [ -n "${{ inputs.sites }}" ]; then
+              ARGS+=(--sites "${{ inputs.sites }}")
+            elif [ -n "${{ inputs.site_select }}" ] && [ "${{ inputs.site_select }}" != "all" ]; then
+              ARGS+=(--sites "${{ inputs.site_select }}")
+            fi
+            if [ -n "${{ inputs.site_range }}" ]; then ARGS+=(--site-range "${{ inputs.site_range }}"); fi
+            if [ -n "${{ inputs.include }}" ]; then ARGS+=(--include "${{ inputs.include }}"); fi
+            if [ -n "${{ inputs.exclude }}" ]; then ARGS+=(--exclude "${{ inputs.exclude }}"); fi
           fi
-          if [ -n "${{ inputs.max_date }}" ]; then ARGS+=(--max-date "${{ inputs.max_date }}"); fi
-          if [ -n "${{ inputs.sites }}" ]; then ARGS+=(--sites "${{ inputs.sites }}"); fi
-          if [ -n "${{ inputs.include }}" ]; then ARGS+=(--include "${{ inputs.include }}"); fi
-          if [ -n "${{ inputs.exclude }}" ]; then ARGS+=(--exclude "${{ inputs.exclude }}"); fi
           python dailysitemap/fetch_daily_sitemaps.py "${ARGS[@]}"
 
       - name: Commit and push updated dailysitemap/*.json
