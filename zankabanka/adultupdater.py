@@ -125,20 +125,13 @@ def format_duration(seconds: Any) -> str:
     return f"{mins}m {s:02d}s" if s else f"{mins} min"
 
 
-def _load_proxies() -> list[str]:
-    """Read PROXIES env var: host:port:user:pass entries, one per line or comma-separated."""
-    proxies: list[str] = []
-    for entry in re.split(r"[\s,]+", os.environ.get("PROXIES", "")):
-        parts = entry.split(":", 3)
-        if len(parts) != 4:
-            continue
-        host, port, user, password = parts
-        user, password = (urllib.parse.quote(v, safe="") for v in (user, password))
-        proxies.append(f"http://{user}:{password}@{host}:{port}")
-    return proxies
-
-
-PROXIES = _load_proxies()
+PROXIES: list[str] = [
+    "http://klgcswuo:zajxdew027s2@45.38.107.97:6014",
+    "http://klgcswuo:zajxdew027s2@38.154.185.97:6370",
+    "http://klgcswuo:zajxdew027s2@198.46.161.42:5092",
+    "http://klgcswuo:zajxdew027s2@64.137.10.153:5803",
+    "http://klgcswuo:zajxdew027s2@104.164.49.38:7693",
+]
 PROXY_TRIES = 3  # max proxies tried per request
 RETRY_STATUSES = {403, 407, 408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524}
 _proxy_index = 0
