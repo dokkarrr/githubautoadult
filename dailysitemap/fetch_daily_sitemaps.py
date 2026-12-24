@@ -53,7 +53,20 @@ URL_BLOCK_RE = re.compile(r"<url\b[^>]*>(.*?)</url>", re.S | re.I)
 LOC_RE = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.I)
 LASTMOD_RE = re.compile(r"<lastmod>\s*(\d{4}-\d{2}-\d{2})", re.I)
 VIDEO_TITLE_RE = re.compile(r"<video:title>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</video:title>", re.S | re.I)
-IMAGE_LOC_RE = re.compile(r"<(?:video:thumbnail_loc|image:loc|thumbnail_loc)>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)\s*(?:\]\]>)?\s*</(?:video:thumbnail_loc|image:loc|thumbnail_loc)>", re.S | re.I)
+IMAGE_TAG_RE = re.compile(r"<(?:video:thumbnail_loc|image:loc|thumbnail_loc|image)>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)\s*(?:\]\]>)?\s*</(?:video:thumbnail_loc|image:loc|thumbnail_loc|image)>", re.S | re.I)
+IMAGE_ATTR_RE = re.compile(r"https?://[^\s"'<>]+?\.(?:jpe?g|png|webp|gif|avif)(?:\?[^\s"'<>]*)?", re.I)
+
+def _extract_images(block: str) -> list[str]:
+    imgs = []
+    for m in IMAGE_TAG_RE.finditer(block):
+        u = html_lib.unescape(m.group(1).strip())
+        if u.startswith(("http://", "https://")) and u not in imgs:
+            imgs.append(u)
+    for m in IMAGE_ATTR_RE.finditer(block):
+        u = html_lib.unescape(m.group(0).strip())
+        if u not in imgs:
+            imgs.append(u)
+    return imgs
 
 
 def _fetch_xml(session: requests.Session, url: str) -> str:
@@ -366,7 +379,8 @@ def _collect_site(
                 "upload_date": _format_upload_date(lm) if lm else "",
                 "lastmod": lm,
                 "host": name,
-                "image": html_lib.unescape(IMAGE_LOC_RE.search(block).group(1).strip()) if IMAGE_LOC_RE.search(block) else "",
+                "image": (_imgs := _extract_images(block))[0] if _imgs else "",
+                "images": _imgs,
             }
             if max_per_site and (len(records_by_url) - before) >= max_per_site:
                 break
