@@ -255,7 +255,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for f in alreadydownloaduploadedurls.txt errors_facing_urls.txt video_finder_results*.html; do
             if [ -f "$f" ]; then
-              git add "$f"
+              git add -f "$f"
             fi
           done
           if ! git diff --cached --quiet; then
