@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Video Finder Results</title>
+<style>
+  :root {
+    --bg: #0b0e14; --panel: #131823; --panel2: #19202e; --border: #263044;
+    --text: #e6ecf5; --muted: #8b9bb4; --accent: #6366f1; --accent2: #818cf8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+  .container { max-width: 1180px; margin: 0 auto; padding: 24px 20px 60px; }
+  h1 { margin: 0 0 6px; font-size: 22px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .source { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+  .source img { width: 230px; height: 145px; object-fit: cover; border-radius: 8px; background: #000; }
+  .pills { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .pill { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: #1f293d; border: 1px solid var(--border); color: var(--text); }
+  .pill.accent { background: rgba(99,102,241,.18); border-color: rgba(99,102,241,.45); color: #c7d2fe; }
+  .pill.green { background: rgba(16,185,129,.16); border-color: rgba(16,185,129,.45); color: #6ee7b7; }
+  .pill.amber { background: rgba(245,158,11,.16); border-color: rgba(245,158,11,.45); color: #fcd34d; }
+  .pill.red { background: rgba(239,68,68,.16); border-color: rgba(239,68,68,.45); color: #fca5a5; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .toolbar input {
+    background: var(--panel2); border: 1px solid var(--border); color: var(--text);
+    padding: 7px 12px; border-radius: 8px; font-size: 13px; min-width: 220px; outline: none;
+  }
+  .toolbar input:focus { border-color: var(--accent); }
+  .fbtn {
+    border: 1px solid var(--border); background: var(--panel2); color: var(--muted);
+    padding: 5px 12px; border-radius: 999px; font-size: 12px; cursor: pointer; font-weight: 600;
+  }
+  .fbtn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .match {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px 16px; margin-bottom: 12px; display: flex; gap: 16px; align-items: flex-start;
+  }
+  .match:hover { border-color: #3a4a6b; }
+  .mthumb { width: 180px; height: 112px; object-fit: cover; border-radius: 8px; background: #000; flex-shrink: 0; }
+  .mbody { flex: 1; min-width: 0; }
+  .mtop { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
+  .badge { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 6px; }
+  .badge-EXACT { background: #065f46; color: #6ee7b7; }
+  .badge-HIGH { background: #1e3a8a; color: #93c5fd; }
+  .badge-MEDIUM { background: #78350f; color: #fcd34d; }
+  .badge-LOW { background: #374151; color: #d1d5db; }
+  .mtitle { font-size: 15px; font-weight: 600; color: var(--text); text-decoration: none; display: inline-block; margin-bottom: 4px; }
+  .mtitle:hover { color: var(--accent2); text-decoration: underline; }
+  .murl { font-size: 12px; color: var(--muted); word-break: break-all; margin-bottom: 6px; }
+  .extra { margin-top: 6px; font-size: 12px; color: var(--muted); }
+  .extra a { color: var(--accent2); text-decoration: none; margin-right: 10px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Video Finder Results</h1>
+  <div class="sub" id="summaryLine"></div>
+  <div class="card" id="sourceBox"></div>
+  <div id="downloadBox"></div>
+  <div class="toolbar" id="toolbar"></div>
+  <div id="list"></div>
+</div>
+<script>
+const DATA = {"query": {"url": "https://www.bangbros.com/video/11532056/tattoo-anal-and-house-cleaning", "studio": "bangbros", "subsite": "", "title": "Tattoo, Anal and House Cleaning", "slug_title": "Tattoo Anal And House Cleaning", "models": ["Scu Foto", "Marisa Leone"], "upload_date": "", "duration_sec": null, "image_path": "", "video_path": "", "scene_id": "11532056"}, "stats": {"total_scanned": 3378996, "elapsed_sec": 5.13, "unique_candidates": 4, "files": [{"file": "4kporno.xxx.json", "scanned": 161781, "hits": 0}, {"file": "eporner.com.json", "scanned": 173978, "hits": 0}, {"file": "fpo.xxx.json", "scanned": 416436, "hits": 0}, {"file": "freepornvideos.xxx.json", "scanned": 149156, "hits": 0}, {"file": "fullvideosporn1.json", "scanned": 339868, "hits": 0}, {"file": "fullvideosporn2.json", "scanned": 290921, "hits": 0}, {"file": "pornhd3x.tv.json", "scanned": 703, "hits": 1}, {"file": "pornhoarder_sitemap.json", "scanned": 107184, "hits": 2}, {"file": "porntrex1.json", "scanned": 402179, "hits": 0}, {"file": "porntrex2.json", "scanned": 319744, "hits": 0}, {"file": "pornx.to.json", "scanned": 18177, "hits": 1}, {"file": "watchporn.to.json", "scanned": 141811, "hits": 0}, {"file": "xmegadrive.com.json", "scanned": 381711, "hits": 0}, {"file": "xozilla.com.json", "scanned": 271236, "hits": 0}, {"file": "xxvideoss.org.json", "scanned": 204111, "hits": 0}]}, "matches": [{"score": 40.87, "source_file": "pornhoarder_sitemap.json", "breakdown": {"models": 28.0, "date": 0.0, "duration": 0.0, "scene_id": 0.0, "subsite": 5.0, "title": 7.87}, "record": {"no": 40128, "title": "Big Tit Cream Pie Socanoma Scu Foto Tattooed Anal Queen Swallows Dick Bangbros", "url": "https://pornhoarder.gd/pornvideo/big-tit-cream-pie-socanoma-scu-foto-tattooed-anal-queen-swallows-dick-bangbros/QlRjRmhPaVA1cHBWRFhNR3o3bFA4VWlEQXVzdGdCMXJiUUNRejhwQkUxYz0=", "upload_date": "3 dec 2026"}, "mirrors": [], "confidence": "LOW"}, {"score": 40.87, "source_file": "pornx.to.json", "breakdown": {"models": 28.0, "date": 0.0, "duration": 0.0, "scene_id": 0.0, "subsite": 5.0, "title": 7.87}, "record": {"no": 31730, "title": "Big Tit Cream Pie Socanoma Scu Foto Tattooed Anal Queen Swallows Dick Bangbros", "url": "https://pornx.to/big-tit-cream-pie-socanoma-scu-foto-tattooed-anal-queen-swallows-dick-bangbros", "upload_date": "3 dec 2026 6 am", "thumbnail": "https://i.postimg.cc/k5m1VT19/Socanoma-Scu-Foto-Tattooed-Anal-Queen-Swallows-Dick-Big-Tit-Cream-Pie-Bang-Bros-btcp21464226.jpg"}, "mirrors": [], "confidence": "LOW"}, {"score": 40.25, "source_file": "pornhd3x.tv.json", "breakdown": {"models": 28.0, "date": 0.0, "duration": 0.0, "scene_id": 0.0, "subsite": 5.0, "title": 7.25}, "record": {"no": 400, "title": "Big Tit Cream Pie / Bangbros - Socanoma, Scu Foto - Bangbros - Big Tit Cream Pie / Tattooed Anal Queen Swallows Dick / 28.11.2026", "url": "https://www5.pornhd3x.tv/movies/big-tit-cream-pie-bangbros-socanoma-scu-foto-bangbros-big-tit-cream-pie-tattooed-anal-queen-swallows-dick-28-11-2026", "upload_date": "28 nov 2026"}, "mirrors": [], "confidence": "LOW"}, {"score": 36.66, "source_file": "pornhoarder_sitemap.json", "breakdown": {"models": 28.0, "date": 0.0, "duration": 0.0, "scene_id": 0.0, "subsite": 0.0, "title": 8.66}, "record": {"no": 47144, "title": "Tattooed Anal Queen Swallows Dick Socanoma Scu Foto", "url": "https://pornhoarder.gd/pornvideo/tattooed-anal-queen-swallows-dick-socanoma-scu-foto/YUh1d0pybUp4clUzSzdzTTZRYVNMMUNHUE9VRUo4ekFYTDZSYTFLdHEyVT0=", "upload_date": "28 nov 2026"}, "mirrors": [], "confidence": "LOW"}], "download": {"status": "SKIPPED", "message": "No match reached minimum auto-download score (55.0 pts).", "attempts": []}};
+let activeSite = "ALL";
+let searchText = "";
+
+function esc(s) {
+  return String(s || "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function init() {
+  const q = DATA.query || {};
+  const st = DATA.stats || {};
+  const matches = DATA.matches || [];
+  document.getElementById("summaryLine").textContent =
+    `Scanned ${(st.total_scanned || 0).toLocaleString()} records in ${st.elapsed_sec || 0}s · Showing ${matches.length} unique matches (out of ${st.unique_candidates || matches.length} candidates)`;
+
+  const dur = q.duration_sec ? `${Math.floor(q.duration_sec/60)}:${String(q.duration_sec%60).padStart(2,'0')} (±60s)` : "N/A";
+  document.getElementById("sourceBox").innerHTML = `
+    <div class="source">
+      ${q.image_path ? `<img src="${esc(q.image_path)}" alt="Source Poster" />` : ""}
+      <div style="flex:1; min-width:240px;">
+        <div style="font-size:12px; color:var(--accent2); font-weight:700; text-transform:uppercase;">Source Scene</div>
+        <div style="font-size:17px; font-weight:700; margin:4px 0;">${esc(q.title || q.slug_title)}</div>
+        ${q.slug_title && q.slug_title !== q.title ? `<div style="font-size:13px; color:var(--muted);">${esc(q.slug_title)}</div>` : ""}
+        ${q.url ? `<div class="murl" style="margin-top:4px;"><a href="${esc(q.url)}" target="_blank" style="color:var(--accent2);">${esc(q.url)}</a></div>` : ""}
+        <div class="pills">
+          ${(q.models || []).map(m => `<span class="pill accent">Model: ${esc(m)}</span>`).join("")}
+          ${q.upload_date ? `<span class="pill green">Date: ${esc(q.upload_date)}</span>` : ""}
+          <span class="pill amber">Duration: ${esc(dur)}</span>
+          ${q.subsite ? `<span class="pill">Series: ${esc(q.subsite)}</span>` : ""}
+          ${q.scene_id ? `<span class="pill">ID: ${esc(q.scene_id)}</span>` : ""}
+        </div>
+      </div>
+    </div>`;
+
+  const dl = DATA.download;
+  const dlBox = document.getElementById("downloadBox");
+  if (dl && dl.status) {
+    const pillCls = dl.status === "DOWNLOADED" ? "green" : (dl.status === "FAILED" ? "red" : "amber");
+    dlBox.innerHTML = `
+      <div class="card" style="border-color: ${dl.status === 'DOWNLOADED' ? 'rgba(16,185,129,.5)' : (dl.status === 'FAILED' ? 'rgba(239,68,68,.5)' : 'rgba(245,158,11,.5)')};">
+        <div class="mtop">
+          <span class="pill ${pillCls}" style="font-weight:700;">AUTO-DOWNLOAD: ${esc(dl.status)}</span>
+          ${dl.match_rank ? `<span class="pill accent">Match #${dl.match_rank} · ${esc(dl.confidence || '')} · ${dl.score || 0} pts</span>` : ""}
+          ${dl.used_warp ? `<span class="pill amber">Cloudflare WARP</span>` : ""}
+        </div>
+        ${dl.url ? `<div class="murl">URL: <a href="${esc(dl.url)}" target="_blank" style="color:var(--accent2);">${esc(dl.url)}</a></div>` : ""}
+        ${dl.filename ? `<div style="font-size:13px; color:#6ee7b7; word-break:break-all;">Saved to: <strong>${esc(dl.filename)}</strong></div>` : ""}
+        ${dl.voe_url ? `<div style="font-size:13px; color:#93c5fd; margin-top:4px; word-break:break-all;">VOE.sx Embed: <a href="${esc(dl.voe_url)}" target="_blank" style="color:#93c5fd;"><strong>${esc(dl.voe_url)}</strong></a> ${dl.voe_speed_mib_s ? `(${dl.voe_speed_mib_s} MiB/s)` : ""}</div>` : ""}
+        ${dl.voe_error ? `<div style="font-size:12px; color:#fca5a5; margin-top:4px;">VOE upload error: ${esc(dl.voe_error)}</div>` : ""}
+        ${dl.message ? `<div style="font-size:12px; color:var(--muted); margin-top:4px;">${esc(dl.message)}</div>` : ""}
+      </div>`;
+  }
+
+  renderToolbar();
+  renderList();
+}
+
+function renderToolbar() {
+  const matches = DATA.matches || [];
+  const counts = {};
+  matches.forEach(m => { counts[m.source_file] = (counts[m.source_file] || 0) + 1; });
+  let html = `<input type="text" id="filterInput" placeholder="Filter titles / URLs..." value="${esc(searchText)}" oninput="onSearch(this.value)" />`;
+  html += `<button class="fbtn ${activeSite==='ALL'?'active':''}" onclick="setSite('ALL')">All (${matches.length})</button>`;
+  Object.entries(counts).sort((a,b) => b[1]-a[1]).forEach(([site, cnt]) => {
+    html += `<button class="fbtn ${activeSite===site?'active':''}" onclick="setSite('${esc(site)}')">${esc(site)} (${cnt})</button>`;
+  });
+  document.getElementById("toolbar").innerHTML = html;
+}
+
+function setSite(s) { activeSite = s; renderToolbar(); renderList(); }
+function onSearch(v) { searchText = v.toLowerCase(); renderList(); }
+
+function renderList() {
+  let items = DATA.matches || [];
+  if (activeSite !== "ALL") items = items.filter(m => m.source_file === activeSite);
+  if (searchText) {
+    items = items.filter(m => ((m.record?.title || "") + " " + (m.record?.url || "")).toLowerCase().includes(searchText));
+  }
+  const box = document.getElementById("list");
+  if (!items.length) {
+    box.innerHTML = `<div class="card" style="color:var(--muted);">No matches for the current filter.</div>`;
+    return;
+  }
+  box.innerHTML = items.map((m, i) => {
+    const r = m.record || {};
+    const bd = m.breakdown || {};
+    const pills = [
+      `<span class="pill accent">${esc(m.source_file)}</span>`,
+      bd.models ? `<span class="pill green">Models +${bd.models}</span>` : "",
+      bd.date > 0 ? `<span class="pill green">Date +${bd.date}</span>` : (bd.date < 0 ? `<span class="pill red">Date ${bd.date}</span>` : ""),
+      bd.duration > 0 ? `<span class="pill green">Dur +${bd.duration}</span>` : (bd.duration < 0 ? `<span class="pill red">Dur ${bd.duration}</span>` : ""),
+      bd.scene_id ? `<span class="pill green">Scene ID +${bd.scene_id}</span>` : "",
+      bd.subsite ? `<span class="pill">Series +${bd.subsite}</span>` : "",
+      bd.title ? `<span class="pill">Title +${bd.title}</span>` : "",
+      m.image_similarity_pct !== undefined ? `<span class="pill amber">Poster ${m.image_similarity_pct}% (+${bd.image || 0})</span>` : ""
+    ].filter(Boolean).join("");
+    const mirrors = (m.mirrors && m.mirrors.length)
+      ? `<div class="extra">Mirrors (${m.mirrors.length}): ${m.mirrors.map((u, idx) => `<a href="${esc(u)}" target="_blank">[${idx+1}]</a>`).join("")}</div>`
+      : "";
+    const dlMatch = DATA.download && DATA.download.status === "DOWNLOADED" && DATA.download.match_url === r.url;
+    return `
+      <div class="match" style="${dlMatch ? 'border-color: rgba(16,185,129,.65);' : ''}">
+        ${m.thumbnail ? `<img class="mthumb" src="${esc(m.thumbnail)}" alt="thumb" loading="lazy" />` : ""}
+        <div class="mbody">
+          <div class="mtop">
+            <span class="badge badge-${esc(m.confidence)}">#${i+1} · ${esc(m.confidence)} · ${m.score} pts</span>
+            ${dlMatch ? `<span class="pill green" style="font-weight:700;">DOWNLOADED</span>` : ""}
+            ${r.upload_date ? `<span class="pill">Date: ${esc(r.upload_date)}</span>` : ""}
+            ${r.duration ? `<span class="pill">Dur: ${esc(r.duration)}</span>` : ""}
+            ${r.host ? `<span class="pill">Host: ${esc(r.host)}</span>` : ""}
+          </div>
+          <a class="mtitle" href="${esc(r.url)}" target="_blank">${esc(r.title || r.url)}</a>
+          <div class="murl">${esc(r.url)}</div>
+          <div class="pills">${pills}</div>
+          ${r.content_url ? `<div class="extra">MP4: <a href="${esc(r.content_url)}" target="_blank">${esc(r.content_url)}</a></div>` : ""}
+          ${r.embed_url ? `<div class="extra">Embed: <a href="${esc(r.embed_url)}" target="_blank">${esc(r.embed_url)}</a></div>` : ""}
+          ${mirrors}
+        </div>
+      </div>`;
+  }).join("");
+}
+init();
+</script>
+</body>
+</html>
