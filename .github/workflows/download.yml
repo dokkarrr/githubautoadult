@@ -172,6 +172,16 @@ jobs:
                   except Exception as exc:
                       print(f"[warn] Could not read {jf}: {exc}")
 
+          # 3. Read inputstudiolink.txt (one URL per line)
+          inl = Path("inputstudiolink.txt")
+          if inl.exists():
+              raw_lines = [
+                  {"url": l.strip()}
+                  for l in inl.read_text(encoding="utf-8", errors="ignore").splitlines()
+                  if l.strip() and not l.strip().startswith("#") and l.strip().startswith(("http://", "https://"))
+              ]
+              add_items("inputstudiolink.txt", raw_lines)
+
           print(f"Total pending queue: {len(queue)} item(s) ({len(done_urls)} already done)")
           if not queue:
               sys.exit(0)
