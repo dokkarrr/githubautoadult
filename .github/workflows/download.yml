@@ -4,12 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Run mode: direct (adult.py) or videofinder (videofinder.py -> adult.py)"
+        description: "Run mode: videofinder (videofinder.py -> adult.py) or direct (adult.py)"
         type: choice
-        default: direct
+        default: videofinder
         options:
-          - direct
           - videofinder
+          - direct
       url:
         description: "Video URL (direct mode) or Scene URL (videofinder mode)"
         type: string
