@@ -7,11 +7,14 @@ Only keeps URLs with <lastmod> >= 2026-12-01 (1 December 2026 onward).
 from __future__ import annotations
 
 import argparse
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import gzip
+import html as html_lib
 import json
 import re
+import time
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 import requests
@@ -53,15 +56,23 @@ VIDEO_TITLE_RE = re.compile(r"<video:title>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*
 
 
 def _fetch_xml(session: requests.Session, url: str) -> str:
-    r = session.get(url, headers=HDRS, timeout=25, allow_redirects=True)
-    r.raise_for_status()
-    raw = r.content
-    if url.lower().endswith(".gz") or raw[:2] == b"\x1f\x8b":
+    last_exc: Exception | None = None
+    for attempt in range(3):
         try:
-            raw = gzip.decompress(raw)
-        except Exception:
-            pass
-    return raw.decode("utf-8", errors="replace")
+            r = session.get(url, headers=HDRS, timeout=30, allow_redirects=True)
+            r.raise_for_status()
+            raw = r.content
+            if url.lower().endswith(".gz") or raw[:2] == b"\x1f\x8b":
+                try:
+                    raw = gzip.decompress(raw)
+                except Exception:
+                    pass
+            return raw.decode("utf-8", errors="replace")
+        except Exception as exc:
+            last_exc = exc
+            if attempt < 2:
+                time.sleep(1.0 * (attempt + 1))
+    raise last_exc or RuntimeError(f"Failed to fetch {url}")
 
 
 def _title_from_url(url: str) -> str:
@@ -283,46 +294,56 @@ def _collect_site(
     records_by_url = _load_existing(name, min_date, english_only)
     before = len(records_by_url)
 
-    try:
-        root_xml = _fetch_xml(session, index_url)
-    except Exception as exc:
-        print(f"[!] {name}: failed to fetch {index_url} ({exc})", flush=True)
-        return name, before, 0
+    # Recursive BFS expansion: handles 1-level, 2-level, and 3-level nested <sitemapindex> + &amp; in <loc>
+    queue: deque[str] = deque([index_url])
+    visited_sitemaps: set[str] = set()
+    processed_leaf_sitemaps = 0
 
-    child_urls: list[str] = []
-    if "<sitemapindex" in root_xml.lower():
-        for m in SITEMAP_BLOCK_RE.finditer(root_xml):
-            block = m.group(1)
-            loc_m = LOC_RE.search(block)
-            if not loc_m:
-                continue
-            loc_url = loc_m.group(1).strip()
-            if not _is_video_sitemap(loc_url, name):
-                continue
-            lm_m = LASTMOD_RE.search(block)
-            lm = lm_m.group(1) if lm_m else ""
-            # Only follow child sitemaps updated >= min_date (when min_date is set)
-            if min_date and lm and lm < min_date:
-                continue
-            child_urls.append(loc_url)
-        # If explicit video sitemaps exist in the index, keep only those
-        vid_only = [u for u in child_urls if any(k in u.lower() for k in ("video", "movie", "post-sitemap"))]
-        if vid_only:
-            child_urls = vid_only
-        # Cap child sitemaps only when max_child_sitemaps > 0
-        if max_child_sitemaps > 0 and len(child_urls) > max_child_sitemaps:
-            half = max_child_sitemaps // 2
-            child_urls = child_urls[:half] + child_urls[-(max_child_sitemaps - half):]
-    else:
-        child_urls = [index_url]
-
-    for sm_url in child_urls:
+    while queue:
         if max_per_site and (len(records_by_url) - before) >= max_per_site:
             break
-        try:
-            xml = root_xml if sm_url == index_url else _fetch_xml(session, sm_url)
-        except Exception:
+        if max_child_sitemaps > 0 and processed_leaf_sitemaps >= max_child_sitemaps:
+            break
+
+        sm_url = queue.popleft()
+        if sm_url in visited_sitemaps:
             continue
+        visited_sitemaps.add(sm_url)
+
+        try:
+            xml = _fetch_xml(session, sm_url)
+        except Exception as exc:
+            if sm_url == index_url:
+                print(f"[!] {name}: failed to fetch {index_url} ({exc})", flush=True)
+            continue
+
+        if "<sitemapindex" in xml.lower():
+            children: list[str] = []
+            for m in SITEMAP_BLOCK_RE.finditer(xml):
+                block = m.group(1)
+                loc_m = LOC_RE.search(block)
+                if not loc_m:
+                    continue
+                loc_url = html_lib.unescape(loc_m.group(1).strip())
+                if not _is_video_sitemap(loc_url, name):
+                    continue
+                lm_m = LASTMOD_RE.search(block)
+                lm = lm_m.group(1) if lm_m else ""
+                if min_date and lm and lm < min_date:
+                    continue
+                if loc_url not in visited_sitemaps:
+                    children.append(loc_url)
+            vid_only = [u for u in children if any(k in u.lower() for k in ("video", "movie", "post-sitemap"))]
+            if vid_only:
+                children = vid_only
+            if max_child_sitemaps > 0 and len(children) > max_child_sitemaps:
+                half = max_child_sitemaps // 2
+                children = children[:half] + children[-(max_child_sitemaps - half):]
+            for c_url in children:
+                queue.append(c_url)
+            continue
+
+        processed_leaf_sitemaps += 1
         for m in URL_BLOCK_RE.finditer(xml):
             block = m.group(1)
             loc_m = LOC_RE.search(block)
@@ -330,11 +351,11 @@ def _collect_site(
                 continue
             lm_m = LASTMOD_RE.search(block)
             lm = lm_m.group(1) if lm_m else ""
-            u = loc_m.group(1).strip()
+            u = html_lib.unescape(loc_m.group(1).strip())
             if not _is_video_url(u, name) or u in records_by_url:
                 continue
             vt_m = VIDEO_TITLE_RE.search(block)
-            title = vt_m.group(1).strip() if vt_m and vt_m.group(1).strip() else _title_from_url(u)
+            title = html_lib.unescape(vt_m.group(1).strip()) if vt_m and vt_m.group(1).strip() else _title_from_url(u)
             if not _passes_filters(u, title, lm, min_date, max_date, include_terms, exclude_terms, english_only):
                 continue
             records_by_url[u] = {
