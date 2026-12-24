@@ -1,0 +1,50 @@
+name: Daily Sitemap Collector
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      min_date:
+        description: "Minimum lastmod date (YYYY-MM-DD)"
+        type: string
+        required: false
+        default: "2026-12-01"
+
+permissions:
+  contents: write
+
+jobs:
+  collect-sitemaps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install requests
+        run: pip install -q requests
+
+      - name: Fetch daily sitemaps (>= 2026-12-01)
+        run: |
+          MIN_DATE="${{ inputs.min_date || '2026-12-01' }}"
+          python dailysitemap/fetch_daily_sitemaps.py --min-date "$MIN_DATE"
+
+      - name: Commit and push updated dailysitemap/*.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dailysitemap/*.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update daily sitemaps (>= 2026-12-01) [skip ci]"
+            git pull --rebase origin main || true
+            git push origin HEAD:main
+          else
+            echo "No new sitemap URLs to commit."
+          fi

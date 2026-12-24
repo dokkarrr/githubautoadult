@@ -703,8 +703,13 @@ def search_pipeline(
     file_stats: list[dict] = []
     total_scanned = 0
 
-    for jf in sorted(json_dir.glob("*.json")):
-        if jf.name.lower().startswith("brazzers"):
+    json_files = list(sorted(json_dir.glob("*.json")))
+    daily_dir = json_dir / "dailysitemap"
+    if daily_dir.is_dir():
+        json_files.extend(sorted(daily_dir.glob("*.json")))
+
+    for jf in json_files:
+        if jf.name.lower().startswith("brazzers") or jf.name.lower() == "voe_uploads.json":
             continue
         file_scanned = 0
         file_hits = 0
