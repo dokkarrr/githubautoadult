@@ -158,13 +158,12 @@ jobs:
           ls -lh downloads/ 2>/dev/null || true
           ls -lh video_finder_results*.html 2>/dev/null || true
 
-      - name: Upload downloaded files & report
+      - name: Upload HTML report artifact (never uploaded videos)
         if: ${{ inputs.upload_artifact && always() }}
         uses: actions/upload-artifact@v4
         with:
-          name: adult-download-${{ github.run_number }}
+          name: adult-report-${{ github.run_number }}
           path: |
-            downloads/*
             video_finder_results*.html
           if-no-files-found: ignore
           retention-days: 3

@@ -1504,6 +1504,12 @@ def main() -> int:
                         })
                         voe_log_path.write_text(json.dumps(voe_log, indent=2, ensure_ascii=False), encoding="utf-8")
                         if fn:
+                            # Delete local video immediately after successful VOE.sx upload so it is never uploaded as a GitHub artifact
+                            try:
+                                Path(fn).unlink(missing_ok=True)
+                                print(f"[cleanup] Deleted local video after VOE upload: {Path(fn).name}", flush=True)
+                            except Exception:
+                                pass
                             completed_batch_files.append(Path(fn))
                     elif dl_info.get("voe_error"):
                         append_error_url(
