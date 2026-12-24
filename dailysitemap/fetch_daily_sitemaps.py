@@ -162,7 +162,44 @@ def _load_existing(path: Path) -> dict[str, dict]:
     return existing
 
 
-def _collect_site(name: str, index_url: str, min_date: str, max_child_sitemaps: int, max_per_site: int) -> tuple[str, int, int]:
+LANG_PREFIX_RE = re.compile(r"^/(?:de|fr|es|nl|it|pt|ru|pl|ja|zh|tr|sv|ko|ar|cs|hu)/", re.I)
+
+
+def _passes_filters(
+    url: str,
+    title: str,
+    lastmod: str,
+    min_date: str,
+    max_date: str,
+    include_terms: list[str],
+    exclude_terms: list[str],
+    english_only: bool,
+) -> bool:
+    if lastmod < min_date:
+        return False
+    if max_date and lastmod > max_date:
+        return False
+    if english_only and LANG_PREFIX_RE.match(urlparse(url).path or ""):
+        return False
+    hay = f"{title} {url}".lower()
+    if include_terms and not any(t in hay for t in include_terms):
+        return False
+    if exclude_terms and any(t in hay for t in exclude_terms):
+        return False
+    return True
+
+
+def _collect_site(
+    name: str,
+    index_url: str,
+    min_date: str,
+    max_date: str,
+    max_child_sitemaps: int,
+    max_per_site: int,
+    include_terms: list[str],
+    exclude_terms: list[str],
+    english_only: bool,
+) -> tuple[str, int, int]:
     session = requests.Session()
     out_path = OUT_DIR / f"{name}.json"
     records_by_url = _load_existing(out_path)
@@ -215,13 +252,13 @@ def _collect_site(name: str, index_url: str, min_date: str, max_child_sitemaps: 
             if not loc_m or not lm_m:
                 continue
             lm = lm_m.group(1)
-            if lm < min_date:
-                continue
             u = loc_m.group(1).strip()
             if not _is_video_url(u, name) or u in records_by_url:
                 continue
             vt_m = VIDEO_TITLE_RE.search(block)
             title = vt_m.group(1).strip() if vt_m and vt_m.group(1).strip() else _title_from_url(u)
+            if not _passes_filters(u, title, lm, min_date, max_date, include_terms, exclude_terms, english_only):
+                continue
             records_by_url[u] = {
                 "no": 0,
                 "title": title,
@@ -249,21 +286,61 @@ def _collect_site(name: str, index_url: str, min_date: str, max_child_sitemaps: 
     return name, len(ordered), added
 
 
+def _split_csv(val: str) -> list[str]:
+    return [x.strip().lower() for x in (val or "").split(",") if x.strip()]
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Fetch daily sitemaps (>= 2026-12-01) into dailysitemap/*.json")
+    parser = argparse.ArgumentParser(description="Fetch daily sitemaps (>= 2026-12-01) into dailysitemap/*.json with filtering")
     parser.add_argument("--min-date", default=MIN_DATE, help=f"Minimum YYYY-MM-DD lastmod date (default: {MIN_DATE})")
+    parser.add_argument("--max-date", default="", help="Optional maximum YYYY-MM-DD lastmod date (empty = continuous future dates)")
+    parser.add_argument("--sites", default="", help="Comma-separated sites to include (empty = all)")
+    parser.add_argument("--exclude-sites", default="", help="Comma-separated sites to skip")
+    parser.add_argument("--include", default="", help="Comma-separated keywords/studios/models to include (e.g. brazzers,naughty america)")
+    parser.add_argument("--exclude", default="", help="Comma-separated keywords to exclude (e.g. gay,trans,hentai)")
+    parser.add_argument("--all-languages", action="store_true", help="Keep non-English language mirrors (/de/, /es/, /fr/, etc.)")
     parser.add_argument("--max-child-sitemaps", type=int, default=20, help="Max child sitemaps per site index (default: 20)")
     parser.add_argument("--max-per-site", type=int, default=0, help="Optional cap on new URLs per site (0 = unlimited)")
     parser.add_argument("--workers", type=int, default=4, help="Parallel site workers (default: 4)")
     args = parser.parse_args()
 
+    inc_sites = set(_split_csv(args.sites))
+    exc_sites = set(_split_csv(args.exclude_sites))
+    include_terms = _split_csv(args.include)
+    exclude_terms = _split_csv(args.exclude)
+    english_only = not args.all_languages
+
+    sources = [
+        (name, url)
+        for name, url in DAILY_SITEMAP_SOURCES
+        if (not inc_sites or name.lower() in inc_sites) and name.lower() not in exc_sites
+    ]
+
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    print(f"[+] Fetching daily sitemaps (lastmod >= {args.min_date}) into {OUT_DIR}...\n", flush=True)
+    print(
+        f"[+] Fetching daily sitemaps ({len(sources)} site(s), lastmod >= {args.min_date}"
+        + (f", <= {args.max_date}" if args.max_date else "")
+        + (f", include={include_terms}" if include_terms else "")
+        + (f", exclude={exclude_terms}" if exclude_terms else "")
+        + f", english_only={english_only}) into {OUT_DIR}...\n",
+        flush=True,
+    )
 
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
         futs = [
-            pool.submit(_collect_site, name, url, args.min_date, args.max_child_sitemaps, args.max_per_site)
-            for name, url in DAILY_SITEMAP_SOURCES
+            pool.submit(
+                _collect_site,
+                name,
+                url,
+                args.min_date,
+                args.max_date,
+                args.max_child_sitemaps,
+                args.max_per_site,
+                include_terms,
+                exclude_terms,
+                english_only,
+            )
+            for name, url in sources
         ]
         results = [f.result() for f in futs]
 

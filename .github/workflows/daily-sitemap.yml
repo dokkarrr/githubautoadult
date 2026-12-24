@@ -10,6 +10,26 @@ on:
         type: string
         required: false
         default: "2026-12-01"
+      max_date:
+        description: "Optional maximum lastmod date (YYYY-MM-DD, empty = continuous)"
+        type: string
+        required: false
+        default: ""
+      sites:
+        description: "Optional comma-separated sites to include (empty = all)"
+        type: string
+        required: false
+        default: ""
+      include:
+        description: "Optional comma-separated keywords/studios to include (e.g. brazzers,naughty america)"
+        type: string
+        required: false
+        default: ""
+      exclude:
+        description: "Optional comma-separated keywords to exclude (e.g. gay,trans,hentai)"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -33,8 +53,12 @@ jobs:
 
       - name: Fetch daily sitemaps (>= 2026-12-01)
         run: |
-          MIN_DATE="${{ inputs.min_date || '2026-12-01' }}"
-          python dailysitemap/fetch_daily_sitemaps.py --min-date "$MIN_DATE"
+          ARGS=(--min-date "${{ inputs.min_date || '2026-12-01' }}")
+          if [ -n "${{ inputs.max_date }}" ]; then ARGS+=(--max-date "${{ inputs.max_date }}"); fi
+          if [ -n "${{ inputs.sites }}" ]; then ARGS+=(--sites "${{ inputs.sites }}"); fi
+          if [ -n "${{ inputs.include }}" ]; then ARGS+=(--include "${{ inputs.include }}"); fi
+          if [ -n "${{ inputs.exclude }}" ]; then ARGS+=(--exclude "${{ inputs.exclude }}"); fi
+          python dailysitemap/fetch_daily_sitemaps.py "${ARGS[@]}"
 
       - name: Commit and push updated dailysitemap/*.json
         run: |
