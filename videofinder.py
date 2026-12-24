@@ -1261,19 +1261,71 @@ def read_done_url_set(path: Path) -> set[str]:
     return done
 
 
-def append_done_url(path: Path, url: str) -> None:
-    """Append a completed studio URL to alreadydownloaduploadedurls.txt if not already present."""
-    clean = (url or "").strip()
-    if not clean:
-        return
+def append_done_urls(path: Path, urls: list[str], push_to_github: bool = True) -> list[str]:
+    """Append one or more completed URLs (studio URL + downloaded match URL) to alreadydownloaduploadedurls.txt immediately."""
     existing = read_done_url_set(path)
-    if clean.rstrip("/").lower() in existing:
-        return
+    added: list[str] = []
+    for raw in urls:
+        clean = (raw or "").strip()
+        if not clean or not clean.startswith("http"):
+            continue
+        norm_u = clean.rstrip("/").lower()
+        if norm_u in existing:
+            continue
+        existing.add(norm_u)
+        added.append(clean)
+
+    if not added:
+        return []
+
     if not path.exists():
         path.write_text("# Already downloaded & uploaded to VOE.sx (auto-skipped on next run)\n", encoding="utf-8")
     with path.open("a", encoding="utf-8") as fh:
-        fh.write(clean + "\n")
-    print(f"[+] Recorded completed URL in {path.name}: {clean}", flush=True)
+        for u in added:
+            fh.write(u + "\n")
+    print(f"[+] Recorded {len(added)} completed URL(s) in {path.name}: {', '.join(added)}", flush=True)
+
+    # Immediately sync alreadydownloaduploadedurls.txt to GitHub per finished download+upload
+    if push_to_github and os.getenv("GITHUB_ACTIONS", "").lower() == "true":
+        _sync_done_file_to_github(path)
+    return added
+
+
+def _sync_done_file_to_github(path: Path) -> None:
+    """Push updated alreadydownloaduploadedurls.txt to GitHub via Contents API right after each video finishes."""
+    gh_tok = os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or ""
+    gh_repo = os.getenv("GITHUB_REPOSITORY") or ""
+    if not gh_tok or not gh_repo or not path.is_file():
+        return
+    try:
+        import base64
+        import requests
+
+        rel_path = path.name
+        api_url = f"https://api.github.com/repos/{gh_repo}/contents/{rel_path}"
+        hdrs = {
+            "Authorization": f"Bearer {gh_tok}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        cur_sha = None
+        gr = requests.get(api_url, headers=hdrs, timeout=15)
+        if gr.status_code == 200:
+            cur_sha = gr.json().get("sha")
+        payload = {
+            "message": f"Update {rel_path} [skip ci]",
+            "content": base64.b64encode(path.read_bytes()).decode("ascii"),
+            "branch": os.getenv("GITHUB_REF_NAME", "main"),
+        }
+        if cur_sha:
+            payload["sha"] = cur_sha
+        pr = requests.put(api_url, headers=hdrs, json=payload, timeout=20)
+        if pr.status_code in (200, 201):
+            print(f"[+] Synced {rel_path} to GitHub ({gh_repo}) immediately.", flush=True)
+        else:
+            print(f"[!] Could not sync {rel_path} to GitHub (HTTP {pr.status_code}).", flush=True)
+    except Exception as exc:
+        print(f"[!] GitHub sync for {path.name} skipped: {exc}", flush=True)
 
 
 def main() -> int:
@@ -1396,8 +1448,9 @@ def main() -> int:
                 _rc, dl_info = _run_single_query(args_copy, skip_hosts=skip_hosts, no_open=no_open)
                 if dl_info and dl_info.get("status") == "DOWNLOADED":
                     fn = dl_info.get("filename")
+                    urls_to_record = [s_url, dl_info.get("url") or "", dl_info.get("match_url") or ""]
                     if dl_info.get("voe_url"):
-                        append_done_url(done_file, s_url)
+                        append_done_urls(done_file, urls_to_record)
                         voe_log.append({
                             "studio_url": s_url,
                             "match_url": dl_info.get("url"),
@@ -1409,7 +1462,7 @@ def main() -> int:
                         if fn:
                             completed_batch_files.append(Path(fn))
                     elif args.no_voe and fn:
-                        append_done_url(done_file, s_url)
+                        append_done_urls(done_file, urls_to_record)
                         completed_batch_files.append(Path(fn))
 
                     if args.cleanup_every > 0 and len(completed_batch_files) >= args.cleanup_every:
@@ -1422,11 +1475,19 @@ def main() -> int:
                 continue
         return 0
 
-    rc, _ = _run_single_query(args, skip_hosts=skip_hosts, no_open=no_open)
+    rc, dl_info = _run_single_query(args, skip_hosts=skip_hosts, no_open=no_open)
+    if dl_info and dl_info.get("status") == "DOWNLOADED" and (dl_info.get("voe_url") or args.no_voe):
+        append_done_urls(args.done_file, [args.url or "", dl_info.get("url") or "", dl_info.get("match_url") or ""])
     return rc
 
 
 def _run_single_query(args: argparse.Namespace, skip_hosts: set[str], no_open: bool) -> tuple[int, dict | None]:
+    # Skip immediately if this single URL is already in alreadydownloaduploadedurls.txt
+    if args.url and hasattr(args, "done_file") and args.done_file:
+        already_done = read_done_url_set(args.done_file)
+        if args.url.strip().rstrip("/").lower() in already_done:
+            print(f"[~] Skipping URL already in {args.done_file.name}: {args.url}", flush=True)
+            return 0, {"status": "SKIPPED_DONE", "url": args.url}
     query = load_query_from_args(args)
     print("Query:", query)
     matches, stats = search_pipeline(
