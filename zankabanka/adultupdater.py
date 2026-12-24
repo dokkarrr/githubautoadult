@@ -125,13 +125,88 @@ def format_duration(seconds: Any) -> str:
     return f"{mins}m {s:02d}s" if s else f"{mins} min"
 
 
+def _load_proxies() -> list[str]:
+    """Read PROXIES env var: host:port:user:pass entries, one per line or comma-separated."""
+    proxies: list[str] = []
+    for entry in re.split(r"[\s,]+", os.environ.get("PROXIES", "")):
+        parts = entry.split(":", 3)
+        if len(parts) != 4:
+            continue
+        host, port, user, password = parts
+        user, password = (urllib.parse.quote(v, safe="") for v in (user, password))
+        proxies.append(f"http://{user}:{password}@{host}:{port}")
+    return proxies
+
+
+PROXIES = _load_proxies()
+PROXY_TRIES = 3  # max proxies tried per request
+RETRY_STATUSES = {403, 407, 408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524}
+_proxy_index = 0
+
+
+def _routes() -> list[str | None]:
+    """Direct connection first, then the next few proxies in rotation."""
+    global _proxy_index
+    count = min(PROXY_TRIES, len(PROXIES))
+    picked = [PROXIES[(_proxy_index + i) % len(PROXIES)] for i in range(count)]
+    if PROXIES:
+        _proxy_index = (_proxy_index + 1) % len(PROXIES)
+    return [None, *picked]
+
+
+def _log_retry(url: str, proxy: str | None, reason: object) -> None:
+    via = proxy.rsplit("@", 1)[-1] if proxy else "direct"  # never log credentials
+    host = urllib.parse.urlparse(url).netloc
+    print(f"  [retry] {host} failed via {via} ({type(reason).__name__ if isinstance(reason, Exception) else reason})", flush=True)
+
+
+def urlopen_text(req: urllib.request.Request, timeout: int = 20) -> str:
+    routes = _routes()
+    # ThePornDB limits by API key, so a 429 there is handled by backoff, not by switching IP
+    retry_on = RETRY_STATUSES - {429} if req.full_url.startswith(TPDB_API) else RETRY_STATUSES
+    for i, proxy in enumerate(routes):
+        last = i == len(routes) - 1
+        # a fresh Request each time: urllib modifies the object when a proxy is set
+        attempt = urllib.request.Request(req.full_url, data=req.data, headers=dict(req.header_items()), method=req.get_method())
+        handlers = [urllib.request.ProxyHandler({"http": proxy, "https": proxy})] if proxy else []
+        try:
+            with urllib.request.build_opener(*handlers).open(attempt, timeout=timeout) as resp:
+                return resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            if last or exc.code not in retry_on:
+                raise
+            _log_retry(req.full_url, proxy, f"HTTP {exc.code}")
+        except Exception as exc:
+            if last:
+                raise
+            _log_retry(req.full_url, proxy, exc)
+    raise RuntimeError("unreachable")
+
+
+def cffi_get(url: str, headers: dict[str, str] | None = None, timeout: int = 20) -> Any:
+    """curl_cffi GET with the same direct-then-proxy fallback."""
+    routes = _routes()
+    for i, proxy in enumerate(routes):
+        last = i == len(routes) - 1
+        try:
+            sess = cffi_requests.Session(impersonate="chrome")
+            kwargs = {"proxies": {"http": proxy, "https": proxy}} if proxy else {}
+            r = sess.get(url, headers=headers, timeout=timeout, **kwargs)
+        except Exception as exc:
+            if last:
+                raise
+            _log_retry(url, proxy, exc)
+            continue
+        if last or r.status_code not in RETRY_STATUSES:
+            return r
+        _log_retry(url, proxy, f"HTTP {r.status_code}")
+
+
 def http_get_text(url: str, headers: dict[str, str] | None = None, timeout: int = 20) -> str:
     hdrs = {"User-Agent": UA, "Accept": "*/*"}
     if headers:
         hdrs.update(headers)
-    req = urllib.request.Request(url, headers=hdrs)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8", errors="replace")
+    return urlopen_text(urllib.request.Request(url, headers=hdrs), timeout=timeout)
 
 
 def tpdb_get_scenes(param_key: str, param_val: str, per_page: int = 10, page: int = 1) -> list[dict[str, Any]]:
@@ -361,8 +436,7 @@ def fetch_gamma_live(site_key: str, today_str: str, limit: int = 15) -> list[dic
                 "User-Agent": UA,
             },
         )
-        with urllib.request.urlopen(req, timeout=15) as r:
-            hits = json.loads(r.read().decode("utf-8")).get("hits") or []
+        hits = json.loads(urlopen_text(req, timeout=15)).get("hits") or []
     except Exception as exc:
         print(f"  [warn] Gamma fetch failed for {site_key}: {exc}", flush=True)
         return []
@@ -561,8 +635,10 @@ def fetch_vixen_live(site_key: str, today_str: str, limit: int = 12) -> list[dic
 
     def _get(url: str) -> tuple[int, str]:
         if cffi_requests is not None:
-            sess = cffi_requests.Session(impersonate="chrome")
-            r = sess.get(url, timeout=20, headers={"Referer": videos_url})
+            try:
+                r = cffi_get(url, headers={"Referer": videos_url})
+            except Exception:
+                return 0, ""
             return r.status_code, r.text
         try:
             return 200, http_get_text(url, headers={"Referer": videos_url}, timeout=20)
@@ -658,8 +734,7 @@ def fetch_naughty_america_live(today_str: str, limit: int = 24) -> list[dict[str
     if BeautifulSoup is None or cffi_requests is None:
         return []
     try:
-        sess = cffi_requests.Session(impersonate="chrome")
-        resp = sess.get(NA_LIVE_URL, timeout=20)
+        resp = cffi_get(NA_LIVE_URL)
         if resp.status_code != 200:
             return []
         raw_html = resp.text
