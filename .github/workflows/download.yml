@@ -107,7 +107,7 @@ jobs:
           fi
           python adult.py "${ARGS[@]}" "${{ inputs.url }}"
 
-      - name: Run Auto-Match & VOE Upload from zankabanka/*.json + dailysitemap/*.json
+      - name: Run Auto-Match & VOE Upload from zankabanka/*.json + inputstudiolink.txt
         if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'videofinder' && inputs.url == '' && inputs.models == '' && inputs.title == '') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -170,17 +170,6 @@ jobs:
                   if l.strip() and not l.strip().startswith("#") and l.strip().startswith(("http://", "https://"))
               ]
               add_items("inputstudiolink.txt", raw_lines)
-
-          # 3. Read newest 20 pending items from each dailysitemap/*.json (prevents loading 750MB+ into one run)
-          ds_dir = Path("dailysitemap")
-          if ds_dir.exists():
-              for jf in sorted(ds_dir.glob("*.json")):
-                  try:
-                      data = json.loads(jf.read_text(encoding="utf-8"))
-                      raw = data.get("items") if isinstance(data, dict) else (data if isinstance(data, list) else [])
-                      add_items(str(jf), (raw or [])[:20])
-                  except Exception as exc:
-                      print(f"[warn] Could not read {jf}: {exc}")
 
           print(f"Total pending queue: {len(queue)} item(s) ({len(done_urls)} already done)")
           if not queue:
