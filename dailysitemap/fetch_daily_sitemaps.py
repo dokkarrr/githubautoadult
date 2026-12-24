@@ -80,11 +80,68 @@ def _format_upload_date(iso_date: str) -> str:
         return iso_date
 
 
-def _is_video_url(url: str) -> bool:
-    low = url.lower()
-    if any(skip in low for skip in ("/tag/", "/tags/", "/category/", "/categories/", "/models/", "/pornstar/", "/search/", "/page/", "/login", "/register")):
+NON_VIDEO_SITEMAP_HINTS = (
+    "categor", "tag", "model", "actor", "pornstar", "star", "channel",
+    "studio", "album", "photo", "gallery", "author", "misc", "static",
+    "search", "playlist", "network", "page-sitemap", "pages", "blog", "feed",
+)
+
+NON_VIDEO_URL_SEGMENTS = {
+    "tag", "tags", "category", "categories", "cat", "model", "models",
+    "pornstar", "pornstars", "actor", "actors", "star", "stars", "channel",
+    "channels", "studio", "studios", "site", "sites", "page", "pages",
+    "album", "albums", "photo", "photos", "gallery", "galleries", "playlist",
+    "playlists", "search", "login", "logout", "register", "signup", "account",
+    "profile", "user", "users", "member", "members", "contact", "dmca",
+    "terms", "privacy", "about", "2257", "faq", "support", "help", "blog",
+    "news", "author", "feed", "rss", "sitemap", "latest-updates", "top-rated",
+    "most-popular", "most-viewed", "trending", "best", "new", "popular",
+    "random", "live", "cams", "dating", "games", "wp-content", "wp-admin",
+}
+
+SITE_VIDEO_PATTERNS: dict[str, re.Pattern] = {
+    "freepornvideos.xxx": re.compile(r"/(?:[a-z]{2}/)?videos?/\d+/", re.I),
+    "4kporno.xxx": re.compile(r"/(?:[a-z]{2}/)?videos?/\d+/", re.I),
+    "fpo.xxx": re.compile(r"/(?:[a-z]{2}/)?videos?/\d+/", re.I),
+    "fullvideosporn.com": re.compile(r"/(?:[a-z]{2}/)?videos?/\d+/", re.I),
+    "xozilla.com": re.compile(r"/(?:[a-z]{2}/)?videos?/\d+/", re.I),
+    "porntrex.com": re.compile(r"/(?:[a-z]{2}/)?videos?/\d+/", re.I),
+    "watchporn.to": re.compile(r"/(?:[a-z]{2}/)?videos?/\d+/", re.I),
+    "xmegadrive.com": re.compile(r"/videos/[a-z0-9][a-z0-9-]{5,}/?", re.I),
+    "eporner.com": re.compile(r"/(?:video-[A-Za-z0-9]+|hd-porn/[A-Za-z0-9]+)/", re.I),
+    "pornhd3x.tv": re.compile(r"/movies/[a-z0-9][a-z0-9-]{4,}", re.I),
+    "xxvideoss.org": re.compile(r"^/[a-z0-9%]+-[a-z0-9%]+-[a-z0-9%-]+/?$", re.I),
+}
+
+
+def _is_video_sitemap(sm_url: str, host: str) -> bool:
+    low = sm_url.lower()
+    if host == "xxvideoss.org" and "post-sitemap" in low:
+        return True
+    if any(h in low for h in NON_VIDEO_SITEMAP_HINTS):
         return False
     return True
+
+
+def _is_video_url(url: str, host: str = "") -> bool:
+    parsed = urlparse(url)
+    path = parsed.path or "/"
+    parts = [p.lower() for p in path.split("/") if p]
+    if not parts:
+        return False
+    # Reject query-only pagination or any non-video path segment
+    if any(seg in NON_VIDEO_URL_SEGMENTS for seg in parts):
+        return False
+    if re.search(r"(?:^|&)(?:page|p|sort|order|q|s)=", parsed.query or "", re.I):
+        return False
+    # Reject bare language homepages like /es/ or /de/
+    if len(parts) == 1 and len(parts[0]) <= 3:
+        return False
+    # Enforce strict positive video URL pattern when known for this site
+    pat = SITE_VIDEO_PATTERNS.get(host.lower())
+    if pat is not None:
+        return bool(pat.search(path))
+    return any(k in path.lower() for k in ("/video/", "/videos/", "/watch/", "/movies/", "/hd-porn/"))
 
 
 def _load_existing(path: Path) -> dict[str, dict]:
@@ -124,12 +181,19 @@ def _collect_site(name: str, index_url: str, min_date: str, max_child_sitemaps: 
             loc_m = LOC_RE.search(block)
             if not loc_m:
                 continue
+            loc_url = loc_m.group(1).strip()
+            if not _is_video_sitemap(loc_url, name):
+                continue
             lm_m = LASTMOD_RE.search(block)
             lm = lm_m.group(1) if lm_m else ""
             # Only follow child sitemaps updated >= min_date (or without lastmod)
             if lm and lm < min_date:
                 continue
-            child_urls.append(loc_m.group(1).strip())
+            child_urls.append(loc_url)
+        # If explicit video sitemaps exist in the index, keep only those
+        vid_only = [u for u in child_urls if any(k in u.lower() for k in ("video", "movie", "post-sitemap"))]
+        if vid_only:
+            child_urls = vid_only
         # Prefer newest/most recent sitemaps (often at start or end)
         if len(child_urls) > max_child_sitemaps:
             half = max_child_sitemaps // 2
@@ -154,7 +218,7 @@ def _collect_site(name: str, index_url: str, min_date: str, max_child_sitemaps: 
             if lm < min_date:
                 continue
             u = loc_m.group(1).strip()
-            if not _is_video_url(u) or u in records_by_url:
+            if not _is_video_url(u, name) or u in records_by_url:
                 continue
             vt_m = VIDEO_TITLE_RE.search(block)
             title = vt_m.group(1).strip() if vt_m and vt_m.group(1).strip() else _title_from_url(u)
