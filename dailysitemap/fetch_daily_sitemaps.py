@@ -53,6 +53,7 @@ URL_BLOCK_RE = re.compile(r"<url\b[^>]*>(.*?)</url>", re.S | re.I)
 LOC_RE = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.I)
 LASTMOD_RE = re.compile(r"<lastmod>\s*(\d{4}-\d{2}-\d{2})", re.I)
 VIDEO_TITLE_RE = re.compile(r"<video:title>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</video:title>", re.S | re.I)
+IMAGE_LOC_RE = re.compile(r"<(?:video:thumbnail_loc|image:loc|thumbnail_loc)>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)\s*(?:\]\]>)?\s*</(?:video:thumbnail_loc|image:loc|thumbnail_loc)>", re.S | re.I)
 
 
 def _fetch_xml(session: requests.Session, url: str) -> str:
@@ -365,6 +366,7 @@ def _collect_site(
                 "upload_date": _format_upload_date(lm) if lm else "",
                 "lastmod": lm,
                 "host": name,
+                "image": html_lib.unescape(IMAGE_LOC_RE.search(block).group(1).strip()) if IMAGE_LOC_RE.search(block) else "",
             }
             if max_per_site and (len(records_by_url) - before) >= max_per_site:
                 break
