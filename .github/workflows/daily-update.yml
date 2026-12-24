@@ -38,26 +38,26 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+          cache-dependency-path: zankabanka/requirements.txt
 
       - name: Install optional direct-fetch dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r zankabanka/requirements.txt
 
       - name: Run adultupdater.py
         env:
           MODE: ${{ inputs.mode || 'from-today' }}
           SITES: ${{ inputs.sites || 'all' }}
           LIMIT: ${{ inputs.limit || '5' }}
-          PROXIES: ${{ secrets.PROXIES }}
-        run: python adultupdater.py --mode "$MODE" --sites "$SITES" --limit "$LIMIT" --output adultupdater_output.json
+        run: python zankabanka/adultupdater.py --mode "$MODE" --sites "$SITES" --limit "$LIMIT" --output zankabanka/adultupdater_output.json
 
-      - name: Commit updated adultupdater_output.json
+      - name: Commit updated zankabanka/adultupdater_output.json
         if: always()
         run: |
-          [ -f adultupdater_output.json ] || exit 0
+          [ -f zankabanka/adultupdater_output.json ] || exit 0
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add adultupdater_output.json
+          git add zankabanka/adultupdater_output.json
           git diff --cached --quiet && exit 0
-          git commit -m "Daily update adultupdater_output.json"
+          git commit -m "Daily update zankabanka/adultupdater_output.json"
           git pull --rebase
           git push
