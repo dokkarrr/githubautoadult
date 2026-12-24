@@ -1031,7 +1031,12 @@ def main() -> int:
 
     out_path = Path(args.output)
     if not out_path.is_absolute():
-        out_path = Path(__file__).parent / out_path
+        # Bare filename -> next to this script; path with folders (e.g. zankabanka/out.json) -> relative to cwd
+        if out_path.parent == Path("."):
+            out_path = Path(__file__).resolve().parent / out_path
+        else:
+            out_path = Path.cwd() / out_path
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "mode": mode,
