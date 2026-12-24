@@ -140,6 +140,10 @@ jobs:
 
           for idx, item in enumerate(items, 1):
               url = (item.get("url") or "").strip()
+              status = str(item.get("status") or "").strip().lower()
+              if status == "upcoming":
+                  print(f"[{idx}/{len(items)}] SKIP (upcoming): {url}")
+                  continue
               if not url or url in done_urls:
                   print(f"[{idx}/{len(items)}] SKIP (already done or empty): {url}")
                   continue
