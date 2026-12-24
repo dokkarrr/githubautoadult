@@ -13,7 +13,7 @@ on:
           - videofinder
           - direct
       url:
-        description: "Video URL (direct mode) or Scene URL (videofinder mode)"
+        description: "Video URL (direct mode) or Scene URL (videofinder mode; blank = read zankabanka/*.json + dailysitemap/*.json)"
         type: string
         required: false
         default: ""
@@ -107,48 +107,84 @@ jobs:
           fi
           python adult.py "${ARGS[@]}" "${{ inputs.url }}"
 
-      - name: Run Scheduled Auto-Match & VOE Upload (zankabanka/adultupdater_output.json)
-        if: ${{ github.event_name == 'schedule' }}
+      - name: Run Auto-Match & VOE Upload from zankabanka/*.json + dailysitemap/*.json
+        if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'videofinder' && inputs.url == '' && inputs.models == '' && inputs.title == '') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NA_DB_TOKEN: ${{ secrets.NA_DB_TOKEN }}
           PROXIES: ${{ secrets.PROXIES }}
           PROXY_URL: ${{ secrets.PROXY_URL }}
+          FORMAT: ${{ inputs.format || 'bestvideo+bestaudio/best' }}
+          CONNECTIONS: ${{ inputs.connections || '8' }}
+          CLEANUP_EVERY: ${{ inputs.cleanup_every || '10' }}
+          TEST_MODE: ${{ inputs.test_mode || 'false' }}
         run: |
           python - <<'PY'
           import json, os, subprocess, sys
           from pathlib import Path
-
-          json_path = Path("zankabanka/adultupdater_output.json")
-          if not json_path.exists():
-              print("No zankabanka/adultupdater_output.json found — skipping.")
-              sys.exit(0)
-
-          data = json.loads(json_path.read_text(encoding="utf-8"))
-          items = data.get("items") or []
-          if not items:
-              print("zankabanka/adultupdater_output.json has 0 items — skipping.")
-              sys.exit(0)
 
           done_file = Path("alreadydownloaduploadedurls.txt")
           done_urls = set()
           if done_file.exists():
               done_urls = {l.strip() for l in done_file.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()}
 
+          queue = []
+          seen = set()
+
+          def add_items(src_label, raw_items):
+              added = 0
+              for item in raw_items:
+                  if not isinstance(item, dict):
+                      continue
+                  url = str(item.get("url") or "").strip()
+                  if not url or url in seen:
+                      continue
+                  status = str(item.get("status") or "").strip().lower()
+                  if status == "upcoming":
+                      print(f"SKIP (upcoming, {src_label}): {url}")
+                      continue
+                  if url in done_urls:
+                      continue
+                  seen.add(url)
+                  queue.append((src_label, item))
+                  added += 1
+              print(f"Loaded {added} pending item(s) from {src_label}")
+
+          # 1. Read all *.json files in zankabanka/
+          zk_dir = Path("zankabanka")
+          if zk_dir.exists():
+              for jf in sorted(zk_dir.glob("*.json")):
+                  try:
+                      data = json.loads(jf.read_text(encoding="utf-8"))
+                      raw = data.get("items") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+                      add_items(str(jf), raw or [])
+                  except Exception as exc:
+                      print(f"[warn] Could not read {jf}: {exc}")
+
+          # 2. Read all *.json files in dailysitemap/
+          ds_dir = Path("dailysitemap")
+          if ds_dir.exists():
+              for jf in sorted(ds_dir.glob("*.json")):
+                  try:
+                      data = json.loads(jf.read_text(encoding="utf-8"))
+                      raw = data.get("items") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+                      add_items(str(jf), raw or [])
+                  except Exception as exc:
+                      print(f"[warn] Could not read {jf}: {exc}")
+
+          print(f"Total pending queue: {len(queue)} item(s) ({len(done_urls)} already done)")
+          if not queue:
+              sys.exit(0)
+
+          fmt = os.environ.get("FORMAT", "bestvideo+bestaudio/best")
+          conns = os.environ.get("CONNECTIONS", "8")
+          cleanup = os.environ.get("CLEANUP_EVERY", "10")
+          test_mode = os.environ.get("TEST_MODE", "false").lower() == "true"
           proxy = os.environ.get("PROXY_URL", "").strip()
-          print(f"Processing {len(items)} item(s) from {json_path} ({len(done_urls)} already done)")
 
-          for idx, item in enumerate(items, 1):
-              url = (item.get("url") or "").strip()
-              status = str(item.get("status") or "").strip().lower()
-              if status == "upcoming":
-                  print(f"[{idx}/{len(items)}] SKIP (upcoming): {url}")
-                  continue
-              if not url or url in done_urls:
-                  print(f"[{idx}/{len(items)}] SKIP (already done or empty): {url}")
-                  continue
-
-              studio = (item.get("studio") or "").lower()
+          for idx, (src_label, item) in enumerate(queue, 1):
+              url = str(item.get("url") or "").strip()
+              studio = str(item.get("studio") or "").lower()
               url_low = url.lower()
               is_na_or_bz = (
                   "naughtyamerica.com" in url_low
@@ -162,23 +198,26 @@ jobs:
                   "--no-open",
                   "--no-warp",
                   "--download-dir", "downloads",
-                  "-f", "bestvideo+bestaudio/best",
-                  "-c", "8",
-                  "--cleanup-every", "10",
+                  "-f", fmt,
+                  "-c", conns,
+                  "--cleanup-every", cleanup,
                   "--url", url,
               ]
 
               if not is_na_or_bz:
-                  models = ", ".join(str(m).strip() for m in (item.get("models") or []) if str(m).strip())
-                  title = (item.get("title") or "").strip()
+                  raw_models = item.get("models") or []
+                  models = ", ".join(str(m).strip() for m in raw_models if str(m).strip()) if isinstance(raw_models, list) else str(raw_models).strip()
+                  title = str(item.get("title") or "").strip()
                   if models:
                       cmd.extend(["--models", models])
                   if title:
                       cmd.extend(["--title", title])
-                  print(f"[{idx}/{len(items)}] MATCH (from JSON info): {url}")
+                  print(f"[{idx}/{len(queue)}] [{src_label}] MATCH: {url}")
               else:
-                  print(f"[{idx}/{len(items)}] DEFAULT LOGIC (NA/Brazzers): {url}")
+                  print(f"[{idx}/{len(queue)}] [{src_label}] DEFAULT (NA/Brazzers): {url}")
 
+              if test_mode:
+                  cmd.append("--download-test")
               if proxy:
                   cmd.extend(["--proxy", proxy])
 
@@ -187,8 +226,8 @@ jobs:
                   print(f"  [warn] videofinder.py exited {rc} for {url}")
           PY
 
-      - name: Run Video Finder + Auto-Download (videofinder.py)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'videofinder' }}
+      - name: Run Manual Video Finder (videofinder.py)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'videofinder' && (inputs.url != '' || inputs.models != '' || inputs.title != '') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NA_DB_TOKEN: ${{ secrets.NA_DB_TOKEN }}
@@ -203,23 +242,11 @@ jobs:
             -c "${{ inputs.connections }}"
             --cleanup-every "${{ inputs.cleanup_every }}"
           )
-          if [ -n "${{ inputs.url }}" ]; then
-            ARGS+=(--url "${{ inputs.url }}")
-          elif [ -z "${{ inputs.models }}" ] && [ -z "${{ inputs.title }}" ] && [ -f "inputstudiolink.txt" ]; then
-            ARGS+=(--url-file inputstudiolink.txt)
-          fi
-          if [ -n "${{ inputs.models }}" ]; then
-            ARGS+=(--models "${{ inputs.models }}")
-          fi
-          if [ -n "${{ inputs.title }}" ]; then
-            ARGS+=(--title "${{ inputs.title }}")
-          fi
-          if [ "${{ inputs.test_mode }}" = "true" ]; then
-            ARGS+=(--download-test)
-          fi
-          if [ -n "$PROXY_URL" ]; then
-            ARGS+=(--proxy "$PROXY_URL")
-          fi
+          if [ -n "${{ inputs.url }}" ]; then ARGS+=(--url "${{ inputs.url }}"); fi
+          if [ -n "${{ inputs.models }}" ]; then ARGS+=(--models "${{ inputs.models }}"); fi
+          if [ -n "${{ inputs.title }}" ]; then ARGS+=(--title "${{ inputs.title }}"); fi
+          if [ "${{ inputs.test_mode }}" = "true" ]; then ARGS+=(--download-test); fi
+          if [ -n "$PROXY_URL" ]; then ARGS+=(--proxy "$PROXY_URL"); fi
           python videofinder.py "${ARGS[@]}"
 
       - name: Save tracking files (alreadydownloaduploadedurls.txt & errors_facing_urls.txt) back to repo
