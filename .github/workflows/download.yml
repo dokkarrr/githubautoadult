@@ -136,18 +136,20 @@ jobs:
           fi
           python videofinder.py "${ARGS[@]}"
 
-      - name: Save alreadydownloaduploadedurls.txt back to repo
+      - name: Save tracking files (alreadydownloaduploadedurls.txt & errors_facing_urls.txt) back to repo
         if: always()
         run: |
-          if [ -f "alreadydownloaduploadedurls.txt" ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add alreadydownloaduploadedurls.txt
-            if ! git diff --cached --quiet; then
-              git commit -m "Update alreadydownloaduploadedurls.txt [skip ci]"
-              git pull --rebase origin main || true
-              git push origin HEAD:main || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for f in alreadydownloaduploadedurls.txt errors_facing_urls.txt; do
+            if [ -f "$f" ]; then
+              git add "$f"
             fi
+          done
+          if ! git diff --cached --quiet; then
+            git commit -m "Update URL tracking files [skip ci]"
+            git pull --rebase origin main || true
+            git push origin HEAD:main || true
           fi
 
       - name: List output files

@@ -1368,6 +1368,8 @@ def append_error_url(
     with path.open("a", encoding="utf-8") as fh:
         fh.write(line + "\n")
     print(f"[!] Logged error in {path.name}: {line}", flush=True)
+    if os.getenv("GITHUB_ACTIONS", "").lower() == "true":
+        _sync_done_file_to_github(path)
 
 
 def main() -> int:

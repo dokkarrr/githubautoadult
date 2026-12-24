@@ -1145,9 +1145,9 @@ def build_ydl_opts(
     }
     if not test and shutil.which("aria2c"):
         c = str(max(1, min(connections, 16)))
-        opts["external_downloader"] = "aria2c"
+        opts["external_downloader"] = {"default": "aria2c", "m3u8": "native", "m3u8_native": "native"}
         opts["external_downloader_args"] = {
-            "default": ["-x", c, "-s", c, "-k", "1M", "--file-allocation=none"]
+            "aria2c": ["-x", c, "-s", c, "-k", "1M", "--file-allocation=none"]
         }
     if list_formats:
         opts["listformats"] = True
@@ -1698,12 +1698,15 @@ def upload_to_voe(file_path: str | Path, api_key: str = VOE_API_KEY) -> dict:
     raw_resp = ""
     try:
         if curl_bin:
+            # Quote path & filename so commas/semicolons in titles (e.g. "Come One, Come All!") don't break curl -F
+            esc_path = str(fp).replace("\\", "\\\\").replace('"', '\\"')
+            esc_name = fp.name.replace("\\", "\\\\").replace('"', '\\"')
             cmd = [
                 curl_bin,
                 "-sS",
                 "--http1.1",
                 "-F", f"key={api_key}",
-                "-F", f"file=@{str(fp)};filename={fp.name}",
+                "-F", f'file=@"{esc_path}";filename="{esc_name}"',
                 upload_url,
             ]
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=3600, check=False)
