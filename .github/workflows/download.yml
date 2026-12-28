@@ -11,7 +11,7 @@ on:
           - videofinder
           - direct
       url:
-        description: "Video URL (direct mode) or Scene URL (videofinder mode; blank = read zankabanka/*.json + dailysitemap/*.json)"
+        description: "Video URL (direct mode) or Scene URL (videofinder mode; blank = read mainstudioinputfile/)"
         type: string
         required: false
         default: ""
@@ -148,14 +148,14 @@ jobs:
                   added += 1
               print(f"Loaded {added} pending item(s) from {src_label}")
 
-          # 1. Read adultupdater_output.json from mainstudioinputfile/ (and fallback zankabanka/*.json)
+          # 1. Read adultupdater_output.json from mainstudioinputfile/ (and fallback adultupdates/*.json)
           json_sources = []
           main_updater = Path("mainstudioinputfile/adultupdater_output.json")
           if main_updater.exists():
               json_sources.append(main_updater)
-          zk_dir = Path("zankabanka")
-          if zk_dir.exists():
-              json_sources.extend(sorted(zk_dir.glob("*.json")))
+          au_dir = Path("adultupdates")
+          if au_dir.exists():
+              json_sources.extend(sorted(au_dir.glob("*.json")))
           for jf in json_sources:
               try:
                   data = json.loads(jf.read_text(encoding="utf-8"))
