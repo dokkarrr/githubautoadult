@@ -1,8 +1,6 @@
 name: Auto Adult Downloader
 
 on:
-  schedule:
-    - cron: "*/5 * * * *"   # auto-run every 5 minutes
   workflow_dispatch:
     inputs:
       mode:
