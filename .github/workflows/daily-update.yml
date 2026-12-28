@@ -46,16 +46,18 @@ jobs:
           MODE: ${{ inputs.mode || 'from-today' }}
           SITES: ${{ inputs.sites || 'all' }}
           LIMIT: ${{ inputs.limit || '5' }}
-        run: python zankabanka/adultupdater.py --mode "$MODE" --sites "$SITES" --limit "$LIMIT" --output zankabanka/adultupdater_output.json
+        run: |
+          mkdir -p mainstudioinputfile
+          python zankabanka/adultupdater.py --mode "$MODE" --sites "$SITES" --limit "$LIMIT" --output mainstudioinputfile/adultupdater_output.json
 
-      - name: Commit updated zankabanka/adultupdater_output.json
+      - name: Commit updated mainstudioinputfile/adultupdater_output.json
         if: always()
         run: |
-          [ -f zankabanka/adultupdater_output.json ] || exit 0
+          [ -f mainstudioinputfile/adultupdater_output.json ] || exit 0
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add zankabanka/adultupdater_output.json
+          git add mainstudioinputfile/adultupdater_output.json
           git diff --cached --quiet && exit 0
-          git commit -m "Daily update zankabanka/adultupdater_output.json"
+          git commit -m "Daily update mainstudioinputfile/adultupdater_output.json"
           git pull --rebase
           git push
