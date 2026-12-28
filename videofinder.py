@@ -292,13 +292,23 @@ def _fetch_project1_metadata(url: str, html: str) -> dict | None:
 def fetch_page_metadata(url: str) -> dict:
     """Try to fetch title, models, upload_date, duration_sec, and image from a scene URL."""
     meta: dict = {"title": "", "subsite": "", "models": [], "upload_date": "", "duration_sec": None, "image": ""}
+    html = ""
     try:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(req, timeout=15) as resp:
             html = resp.read().decode("utf-8", errors="replace")
     except Exception as exc:
-        print(f"[!] Could not fetch page HTML ({exc}) — falling back to URL slug.", flush=True)
-        return meta
+        try:
+            from curl_cffi import requests as cf_requests  # type: ignore
+            r = cf_requests.get(url, impersonate="chrome", timeout=15)
+            if r.status_code == 200 and r.text:
+                html = r.text
+            else:
+                print(f"[!] Could not fetch page HTML ({exc}; curl_cffi HTTP {r.status_code}) — falling back to URL slug.", flush=True)
+                return meta
+        except Exception:
+            print(f"[!] Could not fetch page HTML ({exc}) — falling back to URL slug.", flush=True)
+            return meta
 
     p1 = _fetch_project1_metadata(url, html)
     if p1:
@@ -591,7 +601,9 @@ def score_metadata(
         m for m in query.models if normalize_text(m) and normalize_text(m) in haystack
     ]
     primary_matched = bool(query.models and normalize_text(query.models[0]) in haystack)
-    has_scene_id = bool(query.scene_id and re.search(rf"(?<!\d){re.escape(query.scene_id)}(?!\d)", f"{title} {url}"))
+    # Strip tube site's own numeric path ID (e.g. /videos/34187/ or /video/34187/) before checking studio scene_id
+    url_no_tube_id = re.sub(r"/(?:[a-z]{2}/)?videos?/\d+/", "/", url, flags=re.I)
+    has_scene_id = bool(query.scene_id and re.search(rf"(?<!\d){re.escape(query.scene_id)}(?!\d)", f"{title} {url_no_tube_id}"))
 
     shared_slug = slug_tokens & cand_tokens
     shared_title = title_tokens & cand_tokens
@@ -847,6 +859,10 @@ def load_query_from_args(args: argparse.Namespace) -> QueryInput:
     q = extract_query_from_url(args.url, fetch_page=True) if args.url else QueryInput()
     if args.title:
         q.title = args.title
+        if not q.subsite:
+            m_sub = re.search(r"\bin\s+(.+)$", q.title, re.I)
+            if m_sub:
+                q.subsite = m_sub.group(1).strip()
     if args.studio:
         q.studio = args.studio.lower()
     if args.models:
