@@ -368,6 +368,36 @@ def fetch_page_metadata(url: str) -> dict:
     return meta
 
 
+def _parse_adultinfo_record(matched: dict[str, str]) -> dict:
+    """Convert an adultinfo-format entry ('video url', 'video title, model name, date runtitme', 'main video thumnail url') into standard metadata."""
+    meta: dict = {
+        "title": "",
+        "subsite": "",
+        "models": [],
+        "upload_date": "",
+        "duration_sec": None,
+        "image": str(matched.get("main video thumnail url", "")).strip(),
+    }
+    combined = str(matched.get("video title, model name, date runtitme", "")).strip()
+    parts = [p.strip() for p in combined.split("|")]
+    if len(parts) >= 1 and parts[0]:
+        meta["title"] = parts[0]
+        m_sub = re.search(r"\bin\s+(.+)$", parts[0], re.I)
+        if m_sub:
+            meta["subsite"] = m_sub.group(1).strip()
+    if len(parts) >= 2 and parts[1]:
+        meta["models"] = [m.strip() for m in parts[1].split(",") if m.strip()]
+    for part in parts[2:]:
+        dur = parse_duration_seconds(part)
+        if dur is not None and meta["duration_sec"] is None:
+            meta["duration_sec"] = dur
+        else:
+            dt = parse_date(part)
+            if dt and not meta["upload_date"]:
+                meta["upload_date"] = f"{dt.day} {dt.strftime('%b').lower()} {dt.year}"
+    return meta
+
+
 def lookup_local_studio_db(studio: str, url: str, scene_id: str) -> dict | None:
     """Look up scene metadata in local studio DB JSONs (mainstudioinputfile/, root, dailysitemap/, adultupdates/) before hitting the web."""
     if not studio:
@@ -377,10 +407,14 @@ def lookup_local_studio_db(studio: str, url: str, scene_id: str) -> dict | None:
     db_paths: list[Path] = []
     main_studio_dir = base_dir / "mainstudioinputfile"
     if main_studio_dir.is_dir():
-        db_paths.extend(
-            p for p in sorted(main_studio_dir.glob("*.json"))
-            if p.name.lower() != "naughtyamerica.json"
-        )
+        # Prioritize studio-matching files (e.g. blacked.json, brazzers*.json) + adultupdater_output.json
+        studio_low = studio.lower()
+        for p in sorted(main_studio_dir.glob("*.json")):
+            stem_low = p.stem.lower()
+            if stem_low == "naughtyamerica":
+                continue  # handled with in-memory cache by lookup_naughtyamerica_db()
+            if studio_low in stem_low or "adultupdater" in stem_low:
+                db_paths.append(p)
     db_paths.extend(sorted(base_dir.glob(f"{studio}*.json")))
     daily_dir = base_dir / "dailysitemap"
     if daily_dir.is_dir():
@@ -391,7 +425,25 @@ def lookup_local_studio_db(studio: str, url: str, scene_id: str) -> dict | None:
 
     for db_path in db_paths:
         try:
-            raw_data = json.loads(db_path.read_text(encoding="utf-8"))
+            raw_text = db_path.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            continue
+
+        # Handle adultinfo duplicate-key JSON format (blacked.json, vixen.json, tushy.json, etc.)
+        if '"video title, model name, date runtitme"' in raw_text:
+            try:
+                ai_items = _parse_na_db_entries(raw_text)
+            except Exception:
+                continue
+            for it in ai_items:
+                it_url = str(it.get("video url") or "").strip().rstrip("/").lower()
+                if (target_url and it_url == target_url) or (scene_id and it_url.endswith(f"-{scene_id}")):
+                    print(f"[+] Loaded scene metadata from local {db_path.relative_to(base_dir)} ({len(ai_items):,} videos)!", flush=True)
+                    return _parse_adultinfo_record(it)
+            continue
+
+        try:
+            raw_data = json.loads(raw_text)
         except Exception:
             continue
         items = raw_data.get("items") if isinstance(raw_data, dict) else raw_data
