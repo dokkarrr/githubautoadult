@@ -160,6 +160,11 @@ def get_na_db_entries() -> list[dict[str, str]]:
     global _NA_DB_CACHE
     if _NA_DB_CACHE is not None:
         return _NA_DB_CACHE
+    local_na = Path(__file__).resolve().parent / "mainstudioinputfile" / "naughtyamerica.json"
+    if local_na.is_file():
+        raw = local_na.read_text(encoding="utf-8", errors="replace")
+        _NA_DB_CACHE = _parse_na_db_entries(raw)
+        return _NA_DB_CACHE
     headers = {"User-Agent": USER_AGENT}
     if NA_DB_TOKEN:
         headers["Authorization"] = f"Bearer {NA_DB_TOKEN}"
@@ -364,7 +369,7 @@ def fetch_page_metadata(url: str) -> dict:
 
 
 def lookup_local_studio_db(studio: str, url: str, scene_id: str) -> dict | None:
-    """Look up scene metadata in local studio DB JSONs (mainstudioinputfile/, root, dailysitemap/, zankabanka/) before hitting the web."""
+    """Look up scene metadata in local studio DB JSONs (mainstudioinputfile/, root, dailysitemap/, adultupdates/) before hitting the web."""
     if not studio:
         return None
     target_url = url.strip().rstrip("/").lower()
@@ -372,14 +377,17 @@ def lookup_local_studio_db(studio: str, url: str, scene_id: str) -> dict | None:
     db_paths: list[Path] = []
     main_studio_dir = base_dir / "mainstudioinputfile"
     if main_studio_dir.is_dir():
-        db_paths.extend(sorted(main_studio_dir.glob("*.json")))
+        db_paths.extend(
+            p for p in sorted(main_studio_dir.glob("*.json"))
+            if p.name.lower() != "naughtyamerica.json"
+        )
     db_paths.extend(sorted(base_dir.glob(f"{studio}*.json")))
     daily_dir = base_dir / "dailysitemap"
     if daily_dir.is_dir():
         db_paths.extend(sorted(daily_dir.glob(f"{studio}*.json")))
-    zk_dir = base_dir / "zankabanka"
-    if zk_dir.is_dir():
-        db_paths.extend(sorted(zk_dir.glob("*.json")))
+    au_dir = base_dir / "adultupdates"
+    if au_dir.is_dir():
+        db_paths.extend(sorted(au_dir.glob("*.json")))
 
     for db_path in db_paths:
         try:
