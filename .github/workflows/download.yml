@@ -105,7 +105,7 @@ jobs:
           fi
           python adult.py "${ARGS[@]}" "${{ inputs.url }}"
 
-      - name: Run Auto-Match & VOE Upload from zankabanka/*.json + inputstudiolink.txt
+      - name: Run Auto-Match & VOE Upload from mainstudioinputfile/
         if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'videofinder' && inputs.url == '' && inputs.models == '' && inputs.title == '') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -148,26 +148,31 @@ jobs:
                   added += 1
               print(f"Loaded {added} pending item(s) from {src_label}")
 
-          # 1. Read all *.json files in zankabanka/
+          # 1. Read adultupdater_output.json from mainstudioinputfile/ (and fallback zankabanka/*.json)
+          json_sources = []
+          main_updater = Path("mainstudioinputfile/adultupdater_output.json")
+          if main_updater.exists():
+              json_sources.append(main_updater)
           zk_dir = Path("zankabanka")
           if zk_dir.exists():
-              for jf in sorted(zk_dir.glob("*.json")):
-                  try:
-                      data = json.loads(jf.read_text(encoding="utf-8"))
-                      raw = data.get("items") if isinstance(data, dict) else (data if isinstance(data, list) else [])
-                      add_items(str(jf), raw or [])
-                  except Exception as exc:
-                      print(f"[warn] Could not read {jf}: {exc}")
+              json_sources.extend(sorted(zk_dir.glob("*.json")))
+          for jf in json_sources:
+              try:
+                  data = json.loads(jf.read_text(encoding="utf-8"))
+                  raw = data.get("items") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+                  add_items(str(jf), raw or [])
+              except Exception as exc:
+                  print(f"[warn] Could not read {jf}: {exc}", flush=True)
 
-          # 2. Read inputstudiolink.txt first (fast, high priority)
-          inl = Path("inputstudiolink.txt")
-          if inl.exists():
-              raw_lines = [
-                  {"url": l.strip()}
-                  for l in inl.read_text(encoding="utf-8", errors="ignore").splitlines()
-                  if l.strip() and not l.strip().startswith("#") and l.strip().startswith(("http://", "https://"))
-              ]
-              add_items("inputstudiolink.txt", raw_lines)
+          # 2. Read mainstudioinputfile/inputstudiolink.txt (with root fallback)
+          for inl in (Path("mainstudioinputfile/inputstudiolink.txt"), Path("inputstudiolink.txt")):
+              if inl.exists():
+                  raw_lines = [
+                      {"url": l.strip()}
+                      for l in inl.read_text(encoding="utf-8", errors="ignore").splitlines()
+                      if l.strip() and not l.strip().startswith("#") and l.strip().startswith(("http://", "https://"))
+                  ]
+                  add_items(str(inl), raw_lines)
 
           print(f"Total pending queue: {len(queue)} item(s) ({len(done_urls)} already done)")
           if not queue:
