@@ -364,16 +364,26 @@ def fetch_page_metadata(url: str) -> dict:
 
 
 def lookup_local_studio_db(studio: str, url: str, scene_id: str) -> dict | None:
-    """Look up scene metadata in local studio DB JSON (e.g. brazzers_nov_dec_2026.json) before hitting the web."""
+    """Look up scene metadata in local studio DB JSONs (root, dailysitemap/, zankabanka/) before hitting the web."""
     if not studio:
         return None
     target_url = url.strip().rstrip("/").lower()
     base_dir = Path(__file__).resolve().parent
-    for db_path in sorted(base_dir.glob(f"{studio}*.json")):
+    db_paths: list[Path] = []
+    db_paths.extend(sorted(base_dir.glob(f"{studio}*.json")))
+    daily_dir = base_dir / "dailysitemap"
+    if daily_dir.is_dir():
+        db_paths.extend(sorted(daily_dir.glob(f"{studio}*.json")))
+    zk_dir = base_dir / "zankabanka"
+    if zk_dir.is_dir():
+        db_paths.extend(sorted(zk_dir.glob("*.json")))
+
+    for db_path in db_paths:
         try:
-            items = json.loads(db_path.read_text(encoding="utf-8"))
+            raw_data = json.loads(db_path.read_text(encoding="utf-8"))
         except Exception:
             continue
+        items = raw_data.get("items") if isinstance(raw_data, dict) else raw_data
         if not isinstance(items, list):
             continue
         for it in items:
@@ -381,15 +391,31 @@ def lookup_local_studio_db(studio: str, url: str, scene_id: str) -> dict | None:
                 continue
             it_url = str(it.get("url") or "").strip().rstrip("/").lower()
             it_id = str(it.get("scene_id") or "").strip()
-            if (target_url and it_url == target_url) or (scene_id and it_id == scene_id):
-                print(f"[+] Loaded scene metadata from local {db_path.name}!", flush=True)
+            if (target_url and it_url == target_url) or (scene_id and it_id and it_id == scene_id):
+                title = str(it.get("title") or "").strip()
+                subsite = str(it.get("subsite") or "").strip()
+                if not subsite and title:
+                    m_sub = re.search(r"\bin\s+(.+)$", title, re.I)
+                    if m_sub:
+                        subsite = m_sub.group(1).strip()
+                dur_raw = it.get("duration_seconds")
+                if isinstance(dur_raw, (int, float)) and dur_raw > 0:
+                    dur_sec = int(dur_raw)
+                else:
+                    dur_sec = parse_duration_seconds(str(it.get("duration") or it.get("video_length") or ""))
+                up_date = str(it.get("upload_date") or it.get("release_date") or "").strip()
+                dt = parse_date(up_date)
+                if dt:
+                    up_date = f"{dt.day} {dt.strftime('%b').lower()} {dt.year}"
+                img = str(it.get("thumbnail") or it.get("poster_image") or it.get("image") or "").strip()
+                print(f"[+] Loaded scene metadata from local {db_path.relative_to(base_dir)}!", flush=True)
                 return {
-                    "title": str(it.get("title") or "").strip(),
-                    "subsite": str(it.get("subsite") or "").strip(),
+                    "title": title,
+                    "subsite": subsite,
                     "models": list(it.get("models") or []),
-                    "upload_date": str(it.get("upload_date") or "").strip(),
-                    "duration_sec": parse_duration_seconds(str(it.get("duration") or "")),
-                    "image": str(it.get("thumbnail") or "").strip(),
+                    "upload_date": up_date,
+                    "duration_sec": dur_sec,
+                    "image": img,
                 }
     return None
 
