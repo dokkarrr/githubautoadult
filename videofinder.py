@@ -44,7 +44,7 @@ USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
-DEFAULT_STUDIO_URL_FILE = "inputstudiolink.txt"
+DEFAULT_STUDIO_URL_FILE = "mainstudioinputfile/inputstudiolink.txt"
 DEFAULT_DONE_URL_FILE = "alreadydownloaduploadedurls.txt"
 DEFAULT_ERROR_URL_FILE = "errors_facing_urls.txt"
 NA_DB_URL = os.getenv("NA_DB_URL", "https://raw.githubusercontent.com/dokkarrr/adultinfo/refs/heads/main/naughtyamerica.json")
@@ -364,12 +364,15 @@ def fetch_page_metadata(url: str) -> dict:
 
 
 def lookup_local_studio_db(studio: str, url: str, scene_id: str) -> dict | None:
-    """Look up scene metadata in local studio DB JSONs (root, dailysitemap/, zankabanka/) before hitting the web."""
+    """Look up scene metadata in local studio DB JSONs (mainstudioinputfile/, root, dailysitemap/, zankabanka/) before hitting the web."""
     if not studio:
         return None
     target_url = url.strip().rstrip("/").lower()
     base_dir = Path(__file__).resolve().parent
     db_paths: list[Path] = []
+    main_studio_dir = base_dir / "mainstudioinputfile"
+    if main_studio_dir.is_dir():
+        db_paths.extend(sorted(main_studio_dir.glob("*.json")))
     db_paths.extend(sorted(base_dir.glob(f"{studio}*.json")))
     daily_dir = base_dir / "dailysitemap"
     if daily_dir.is_dir():
@@ -1468,10 +1471,10 @@ def main() -> int:
         skip_hosts |= GITHUB_IP_BLOCKED_HOSTS
     no_open = args.no_open or is_ci
 
-    # Batch studio URL file mode (--url-file or default inputstudiolink.txt when no single query given)
+    # Batch studio URL file mode (--url-file or default mainstudioinputfile/inputstudiolink.txt when no single query given)
     url_file = args.url_file
     if url_file is None and not any([args.query_json, args.url, args.title, args.models]):
-        default_file = Path(__file__).with_name(DEFAULT_STUDIO_URL_FILE)
+        default_file = Path(__file__).resolve().parent / DEFAULT_STUDIO_URL_FILE
         if default_file.is_file() and read_studio_url_file(default_file):
             url_file = default_file
 
