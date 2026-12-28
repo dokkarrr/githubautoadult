@@ -1,8 +1,6 @@
 name: Daily Sitemap Collector
 
 on:
-  schedule:
-    - cron: "0 2 * * *"
   workflow_dispatch:
     inputs:
       site_select:
