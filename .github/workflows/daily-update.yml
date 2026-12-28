@@ -1,8 +1,6 @@
 name: Daily Adult Updater
 
 on:
-  schedule:
-    - cron: "0 4 * * *"   # daily at 04:00 UTC (10:00 AM BST)
   workflow_dispatch:
     inputs:
       mode:
