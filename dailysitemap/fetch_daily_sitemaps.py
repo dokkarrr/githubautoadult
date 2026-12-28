@@ -54,7 +54,7 @@ LOC_RE = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.I)
 LASTMOD_RE = re.compile(r"<lastmod>\s*(\d{4}-\d{2}-\d{2})", re.I)
 VIDEO_TITLE_RE = re.compile(r"<video:title>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</video:title>", re.S | re.I)
 IMAGE_TAG_RE = re.compile(r"<(?:video:thumbnail_loc|image:loc|thumbnail_loc|image)>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)\s*(?:\]\]>)?\s*</(?:video:thumbnail_loc|image:loc|thumbnail_loc|image)>", re.S | re.I)
-IMAGE_ATTR_RE = re.compile(r"https?://[^\s"'<>]+?\.(?:jpe?g|png|webp|gif|avif)(?:\?[^\s"'<>]*)?", re.I)
+IMAGE_ATTR_RE = re.compile(r'https?://[^\s"\'<>]+?\.(?:jpe?g|png|webp|gif|avif)(?:\?[^\s"\'<>]*)?', re.I)
 
 def _extract_images(block: str) -> list[str]:
     imgs = []
@@ -197,10 +197,7 @@ def _load_existing(name: str, min_date: str, english_only: bool) -> dict[str, di
                 try:
                     rec = json.loads(line.strip().rstrip(","))
                     u = str(rec.get("url") or "").strip()
-                    lm = str(rec.get("lastmod") or "")
                     if not u:
-                        continue
-                    if min_date and lm and lm < min_date:
                         continue
                     if not _is_video_url(u, name):
                         continue
@@ -378,6 +375,8 @@ def _collect_site(
                 "url": u,
                 "scene_id": (re.search(r"/(\d{4,})/", u) or re.search(r"-(\d{4,})(?:/|$)", u)).group(1) if (re.search(r"/(\d{4,})/", u) or re.search(r"-(\d{4,})(?:/|$)", u)) else "",
                 "upload_date": _format_upload_date(lm) if lm else "",
+                "lastmod": lm,
+                "host": name,
                 "subsite": name,
                 "models": [],
                 "thumbnail": (_imgs := _extract_images(block))[0] if _imgs else "",
