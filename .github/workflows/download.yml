@@ -203,17 +203,27 @@ jobs:
                   "--url", url,
               ]
 
-              if not is_na_or_bz:
-                  raw_models = item.get("models") or []
-                  models = ", ".join(str(m).strip() for m in raw_models if str(m).strip()) if isinstance(raw_models, list) else str(raw_models).strip()
-                  title = str(item.get("title") or "").strip()
-                  if models:
-                      cmd.extend(["--models", models])
-                  if title:
-                      cmd.extend(["--title", title])
-                  print(f"[{idx}/{len(queue)}] [{src_label}] MATCH: {url}")
-              else:
-                  print(f"[{idx}/{len(queue)}] [{src_label}] DEFAULT (NA/Brazzers): {url}")
+              raw_models = item.get("models") or []
+              models = ", ".join(str(m).strip() for m in raw_models if str(m).strip()) if isinstance(raw_models, list) else str(raw_models).strip()
+              title = str(item.get("title") or "").strip()
+              rel_date = str(item.get("release_date") or item.get("upload_date") or "").strip()
+              dur_sec = item.get("duration_seconds")
+              dur_str = str(int(dur_sec)) if isinstance(dur_sec, (int, float)) and dur_sec > 0 else str(item.get("video_length") or "").strip()
+              poster = str(item.get("poster_image") or item.get("image") or "").strip()
+
+              if models:
+                  cmd.extend(["--models", models])
+              if title:
+                  cmd.extend(["--title", title])
+              if rel_date:
+                  cmd.extend(["--date", rel_date])
+              if dur_str:
+                  cmd.extend(["--duration", dur_str])
+              if poster:
+                  cmd.extend(["--image", poster])
+
+              label = "DEFAULT (NA/Brazzers)" if is_na_or_bz else "MATCH"
+              print(f"[{idx}/{len(queue)}] [{src_label}] {label}: {url}", flush=True)
 
               if test_mode:
                   cmd.append("--download-test")
