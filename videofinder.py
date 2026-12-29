@@ -113,6 +113,9 @@ def parse_duration_seconds(s: str) -> int | None:
     m_min = re.match(r"^(\d+(?:\.\d+)?)\s*(?:min|mins|minutes?)$", raw, re.I)
     if m_min:
         return int(float(m_min.group(1)) * 60)
+    m_ms = re.match(r"^(?:(\d+)h:?)?(\d+)m:?(\d+)s$", raw, re.I)
+    if m_ms:
+        return int(m_ms.group(1) or 0) * 3600 + int(m_ms.group(2)) * 60 + int(m_ms.group(3))
     if raw.isdigit():
         return int(raw)
     parts = raw.split(":")
@@ -368,10 +371,22 @@ def fetch_page_metadata(url: str, quiet: bool = False) -> dict:
         m = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', html, re.I)
         if m:
             meta["image"] = html_lib.unescape(m.group(1).strip())
+    if not meta["upload_date"]:
+        for pat in (
+            r'["\'](?:uploadDate|datePublished|dateCreated)["\']\s*:\s*["\'](\d{4}-\d{2}-\d{2})',
+            r'<meta[^>]+property=["\']article:published_time["\'][^>]+content=["\'](\d{4}-\d{2}-\d{2})',
+        ):
+            m = re.search(pat, html, re.I)
+            if m:
+                dt = parse_date(m.group(1))
+                if dt:
+                    meta["upload_date"] = f"{dt.day} {dt.strftime('%b').lower()} {dt.year}"
+                    break
     if meta["duration_sec"] is None:
         for pat in (
             r'title="video duration is ([^"]+)"',
-            r'<meta[^>]+(?:property|name)=["\'](?:video:duration|duration)["\'][^>]+content=["\']([^"\']+)',
+            r'<meta[^>]+(?:property|name)=["\'](?:og:video:duration|video:duration|duration)["\'][^>]+content=["\']([^"\']+)',
+            r'Duration:\s*(?:<[^>]+>\s*)*(\d+m:\d+s|\d+:\d+(?::\d+)?)',
         ):
             m = re.search(pat, html, re.I)
             if m:
@@ -379,9 +394,30 @@ def fetch_page_metadata(url: str, quiet: bool = False) -> dict:
                 if meta["duration_sec"] is not None:
                     break
     if not meta["models"]:
+        m_act = re.search(r'["\']actors?["\']\s*:\s*\[([^\]]+)\]', html, re.S | re.I)
+        if m_act:
+            for nm in re.findall(r'["\']name["\']\s*:\s*["\']([^"\']{2,45})["\']', m_act.group(1), re.I):
+                nm = html_lib.unescape(nm).strip()
+                if nm and nm not in meta["models"]:
+                    meta["models"].append(nm)
+    if not meta["models"]:
+        m_blk = re.search(r'(?:Porn-?stars?|Models?)\s*:\s*((?:<a\b[^>]*>[^<]{2,45}</a>\s*,?\s*)+)', html, re.S | re.I)
+        if m_blk:
+            for nm in re.findall(r'>([^<]{2,45})</a>', m_blk.group(1)):
+                nm = html_lib.unescape(nm).strip()
+                if nm and len(nm.split()) <= 4 and not re.search(r"\d", nm) and nm not in meta["models"]:
+                    meta["models"].append(nm)
+    if not meta["models"]:
         for m in re.finditer(r'<a[^>]+href=["\'][^"\']*/(?:models?|pornstars?|actors?)/[^"\']+["\'][^>]*>([^<]{2,45})</a>', html, re.I):
             name = html_lib.unescape(m.group(1)).strip()
             if name and len(name.split()) <= 4 and not re.search(r"\d", name) and name not in meta["models"]:
+                meta["models"].append(name)
+                if len(meta["models"]) >= 6:
+                    break
+    if not meta["models"]:
+        for m in re.finditer(r'<a[^>]+href=["\'][^"\']*/tag/[^"\']+["\'][^>]*>#([^<]{2,40})</a>', html, re.I):
+            name = html_lib.unescape(m.group(1)).strip()
+            if name and 1 <= len(name.split()) <= 3 and not re.search(r"\d", name) and name not in meta["models"]:
                 meta["models"].append(name)
                 if len(meta["models"]) >= 6:
                     break
