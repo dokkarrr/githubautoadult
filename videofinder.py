@@ -362,7 +362,7 @@ def fetch_page_metadata(url: str, quiet: bool = False) -> dict:
                     meta["models"].append(name)
 
     if not meta["title"]:
-        m = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)', html, re.I)
+        m = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content="([^"]+)"', html, re.I) or re.search(r"<meta[^>]+property=[\"']og:title[\"'][^>]+content='([^']+)'", html, re.I)
         if m:
             meta["title"] = m.group(1).strip()
     if meta["title"]:
