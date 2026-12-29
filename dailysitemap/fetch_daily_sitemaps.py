@@ -382,7 +382,7 @@ def _enrich_record_from_page(rec: dict) -> bool:
                     updated = True
 
     if not rec.get("title"):
-        m = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)', page_html, re.I)
+        m = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content="([^"]+)"', page_html, re.I) or re.search(r"<meta[^>]+property=[\"']og:title[\"'][^>]+content='([^']+)'", page_html, re.I)
         if m:
             rec["title"] = html_lib.unescape(m.group(1).strip())
             updated = True
