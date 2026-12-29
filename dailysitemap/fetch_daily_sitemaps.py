@@ -454,8 +454,8 @@ def _enrich_record_from_page(rec: dict) -> bool:
                 rec["lastmod"] = iso
                 updated = True
                 break
-        if not rec.get("upload_date") and rec.get("title"):
-            m_dmy = re.search(r"(?<!\d)(\d{1,2})\.(\d{1,2})\.(20\d{2})(?!\d)", str(rec["title"]))
+        if not rec.get("upload_date"):
+            m_dmy = re.search(r"(?<!\d)(\d{1,2})[.-](\d{1,2})[.-](20\d{2})(?!\d)", f"{rec.get('title', '')} {url}")
             if m_dmy:
                 d, mo, y = int(m_dmy.group(1)), int(m_dmy.group(2)), int(m_dmy.group(3))
                 if 1 <= d <= 31 and 1 <= mo <= 12:
@@ -664,9 +664,10 @@ def _collect_site(
     # Optional direct-page enrichment for records missing thumbnail, duration, or models
     enriched_count = 0
     if enrich_pages:
+        cand_urls = touched_urls if min_date else list(records_by_url.keys())
         to_enrich = [
             records_by_url[u]
-            for u in touched_urls
+            for u in cand_urls
             if u in records_by_url
             and (not records_by_url[u].get("thumbnail") or not records_by_url[u].get("duration") or not records_by_url[u].get("models"))
         ]
