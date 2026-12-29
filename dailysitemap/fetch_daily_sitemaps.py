@@ -307,7 +307,7 @@ def _parse_iso_or_clock_duration(raw: str) -> str:
     m_min = re.match(r"^(\d+(?:\.\d+)?)\s*(?:min|mins|minutes?)$", s, re.I)
     if m_min:
         return str(int(float(m_min.group(1)) * 60))
-    m_ms = re.match(r"^(?:(\d+)h:?)?(\d+)m:?(\d+)s$", s, re.I)
+    m_ms = re.match(r"^(?:(\d+)\s*h:?\s*)?(\d+)\s*(?:m|min):?\s*(\d+)\s*(?:s|sec)$", s, re.I)
     if m_ms:
         h, mins, sec = int(m_ms.group(1) or 0), int(m_ms.group(2)), int(m_ms.group(3))
         return str(h * 3600 + mins * 60 + sec)
@@ -381,6 +381,11 @@ def _enrich_record_from_page(rec: dict) -> bool:
                     models.append(nm)
                     updated = True
 
+    if not rec.get("title"):
+        m = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)', page_html, re.I)
+        if m:
+            rec["title"] = html_lib.unescape(m.group(1).strip())
+            updated = True
     if not rec.get("thumbnail"):
         m = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', page_html, re.I)
         if m:
@@ -398,11 +403,20 @@ def _enrich_record_from_page(rec: dict) -> bool:
                 rec["lastmod"] = iso
                 updated = True
                 break
+        if not rec.get("upload_date") and rec.get("title"):
+            m_dmy = re.search(r"(?<!\d)(\d{1,2})\.(\d{1,2})\.(20\d{2})(?!\d)", str(rec["title"]))
+            if m_dmy:
+                d, mo, y = int(m_dmy.group(1)), int(m_dmy.group(2)), int(m_dmy.group(3))
+                if 1 <= d <= 31 and 1 <= mo <= 12:
+                    iso = f"{y:04d}-{mo:02d}-{d:02d}"
+                    rec["upload_date"] = _format_upload_date(iso)
+                    rec["lastmod"] = iso
+                    updated = True
     if not rec.get("duration"):
         for pat in (
             r'title="video duration is ([^"]+)"',
             r'<meta[^>]+(?:property|name)=["\'](?:og:video:duration|video:duration|duration)["\'][^>]+content=["\']([^"\']+)',
-            r'Duration:\s*(?:<[^>]+>\s*)*(\d+m:\d+s|\d+:\d+(?::\d+)?)',
+            r'Duration:\s*(?:<[^>]+>\s*)*(\d+\s*min\s*\d+\s*sec|\d+m:\d+s|\d+:\d+(?::\d+)?)',
         ):
             m = re.search(pat, page_html, re.I)
             if m:
@@ -411,6 +425,15 @@ def _enrich_record_from_page(rec: dict) -> bool:
                     rec["duration"] = dur
                     updated = True
                     break
+    if not models:
+        # 0. Meta description "Starring: Name1, Name2." (e.g. eporner.com)
+        m_star = re.search(r'Starring:\s*([^.<"]{2,120})', page_html, re.I)
+        if m_star:
+            for nm in m_star.group(1).split(","):
+                nm = html_lib.unescape(nm).strip()
+                if nm and len(nm.split()) <= 4 and not re.search(r"\d", nm) and nm not in models:
+                    models.append(nm)
+                    updated = True
     if not models:
         # 1. Inline JS schema "actors": [{"@type":"Person","name":"..."}] (e.g. fullvideosporn.com)
         m_act = re.search(r'["\']actors?["\']\s*:\s*\[([^\]]+)\]', page_html, re.S | re.I)
