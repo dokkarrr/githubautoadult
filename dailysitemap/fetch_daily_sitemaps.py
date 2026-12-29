@@ -52,7 +52,11 @@ SITEMAP_BLOCK_RE = re.compile(r"<sitemap\b[^>]*>(.*?)</sitemap>", re.S | re.I)
 URL_BLOCK_RE = re.compile(r"<url\b[^>]*>(.*?)</url>", re.S | re.I)
 LOC_RE = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.I)
 LASTMOD_RE = re.compile(r"<lastmod>\s*(\d{4}-\d{2}-\d{2})", re.I)
+PUB_DATE_RE = re.compile(r"<video:publication_date>\s*(\d{4}-\d{2}-\d{2})", re.I)
 VIDEO_TITLE_RE = re.compile(r"<video:title>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</video:title>", re.S | re.I)
+VIDEO_DUR_RE = re.compile(r"<video:duration>\s*(\d+)\s*</video:duration>", re.I)
+VIDEO_CONTENT_RE = re.compile(r"<video:content_loc>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)\s*(?:\]\]>)?\s*</video:content_loc>", re.S | re.I)
+VIDEO_TAG_RE = re.compile(r"<video:tag>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</video:tag>", re.S | re.I)
 IMAGE_TAG_RE = re.compile(r"<(?:video:thumbnail_loc|image:loc|thumbnail_loc|image)>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)\s*(?:\]\]>)?\s*</(?:video:thumbnail_loc|image:loc|thumbnail_loc|image)>", re.S | re.I)
 IMAGE_ATTR_RE = re.compile(r'https?://[^\s"\'<>]+?\.(?:jpe?g|png|webp|gif|avif)(?:\?[^\s"\'<>]*)?', re.I)
 
@@ -361,26 +365,55 @@ def _collect_site(
             if not loc_m:
                 continue
             lm_m = LASTMOD_RE.search(block)
-            lm = lm_m.group(1) if lm_m else ""
+            pub_m = PUB_DATE_RE.search(block)
+            lm = (pub_m.group(1) if pub_m else "") or (lm_m.group(1) if lm_m else "")
             u = html_lib.unescape(loc_m.group(1).strip())
-            if not _is_video_url(u, name) or u in records_by_url:
+            if not _is_video_url(u, name):
+                continue
+            existing_rec = records_by_url.get(u)
+            if existing_rec is not None and existing_rec.get("thumbnail") and existing_rec.get("duration"):
                 continue
             vt_m = VIDEO_TITLE_RE.search(block)
             title = html_lib.unescape(vt_m.group(1).strip()) if vt_m and vt_m.group(1).strip() else _title_from_url(u)
-            if not _passes_filters(u, title, lm, min_date, max_date, include_terms, exclude_terms, english_only):
+            if existing_rec is None and not _passes_filters(u, title, lm, min_date, max_date, include_terms, exclude_terms, english_only):
                 continue
-            records_by_url[u] = {
+            dur_m = VIDEO_DUR_RE.search(block)
+            dur_str = dur_m.group(1).strip() if dur_m else ""
+            cloc_m = VIDEO_CONTENT_RE.search(block)
+            content_url = html_lib.unescape(cloc_m.group(1).strip()) if cloc_m else ""
+            tags = [html_lib.unescape(t.strip()) for t in VIDEO_TAG_RE.findall(block) if t.strip()]
+            imgs = _extract_images(block)
+            thumb = imgs[0] if imgs else ""
+            if existing_rec is not None:
+                if thumb and not existing_rec.get("thumbnail"):
+                    existing_rec["thumbnail"] = thumb
+                if dur_str and not existing_rec.get("duration"):
+                    existing_rec["duration"] = dur_str
+                if content_url and not existing_rec.get("content_url"):
+                    existing_rec["content_url"] = content_url
+                if tags and not existing_rec.get("models"):
+                    existing_rec["models"] = tags
+                if lm and not existing_rec.get("upload_date"):
+                    existing_rec["upload_date"] = _format_upload_date(lm)
+                    existing_rec["lastmod"] = lm
+                continue
+            sid_m = re.search(r"/(\d{4,})/", u) or re.search(r"-(\d{4,})(?:/|$)", u)
+            rec = {
                 "no": 0,
                 "title": title,
                 "url": u,
-                "scene_id": (re.search(r"/(\d{4,})/", u) or re.search(r"-(\d{4,})(?:/|$)", u)).group(1) if (re.search(r"/(\d{4,})/", u) or re.search(r"-(\d{4,})(?:/|$)", u)) else "",
+                "scene_id": sid_m.group(1) if sid_m else "",
                 "upload_date": _format_upload_date(lm) if lm else "",
                 "lastmod": lm,
+                "duration": dur_str,
                 "host": name,
                 "subsite": name,
-                "models": [],
-                "thumbnail": (_imgs := _extract_images(block))[0] if _imgs else "",
+                "models": tags,
+                "thumbnail": thumb,
             }
+            if content_url:
+                rec["content_url"] = content_url
+            records_by_url[u] = rec
             if max_per_site and (len(records_by_url) - before) >= max_per_site:
                 break
 
