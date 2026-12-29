@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Studio Network Info — Mother Sites vs Standalone Sites</title>
+<style>
+  :root {
+    --bg: #0a0d14;
+    --bg-alt: #101521;
+    --card: #151c2c;
+    --border: #253047;
+    --text: #e8edf7;
+    --muted: #93a4c0;
+    --accent: #6366f1;
+    --accent-2: #818cf8;
+    --green: #10b981;
+    --amber: #f59e0b;
+    --cyan: #06b6d4;
+    --code-bg: #0c101a;
+    --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  }
+  [data-theme="light"] {
+    --bg: #f6f8fc;
+    --bg-alt: #ffffff;
+    --card: #ffffff;
+    --border: #dce3ef;
+    --text: #0f172a;
+    --muted: #475569;
+    --accent: #4f46e5;
+    --accent-2: #4338ca;
+    --green: #059669;
+    --amber: #d97706;
+    --cyan: #0891b2;
+    --code-bg: #f1f5f9;
+    --shadow: 0 6px 20px rgba(15, 23, 42, 0.07);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.65;
+  }
+  .container {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 32px 22px 80px;
+  }
+  .topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  .topbar a {
+    color: var(--accent-2);
+    text-decoration: none;
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .topbar a:hover { text-decoration: underline; }
+  .theme-btn {
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    padding: 7px 13px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .theme-btn:hover { border-color: var(--accent); }
+
+  .hero {
+    background: linear-gradient(135deg, rgba(16,185,129,0.16), rgba(99,102,241,0.14));
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 28px 30px;
+    margin-bottom: 28px;
+    box-shadow: var(--shadow);
+  }
+  .hero h1 { margin: 0 0 10px; font-size: 27px; letter-spacing: -0.02em; }
+  .hero p { margin: 0; color: var(--muted); font-size: 15px; max-width: 820px; }
+
+  h2 {
+    font-size: 20px;
+    margin: 34px 0 14px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 16px;
+    margin-bottom: 22px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 20px;
+    box-shadow: var(--shadow);
+  }
+  .card h3 {
+    margin: 0 0 8px;
+    font-size: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .card p, .card li { font-size: 13.8px; color: var(--muted); }
+  .card ul { margin: 8px 0 0; padding-left: 18px; }
+  .card li { margin-bottom: 5px; }
+
+  .pill {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .pill-green { background: rgba(16,185,129,0.18); color: var(--green); }
+  .pill-amber { background: rgba(245,158,11,0.18); color: var(--amber); }
+  .pill-cyan  { background: rgba(6,182,212,0.18); color: var(--cyan); }
+  .pill-accent { background: rgba(99,102,241,0.20); color: var(--accent-2); }
+
+  .callout {
+    border-left: 4px solid var(--green);
+    background: var(--card);
+    border-top: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 18px;
+    margin: 16px 0 22px;
+    font-size: 14px;
+  }
+  .callout.amber { border-left-color: var(--amber); }
+
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    padding: 1px 6px;
+    border-radius: 5px;
+  }
+
+  .search-bar {
+    width: 100%;
+    max-width: 380px;
+    padding: 9px 13px;
+    margin-bottom: 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    font-size: 13.5px;
+    outline: none;
+  }
+  .search-bar:focus { border-color: var(--accent); }
+
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--card);
+    margin-bottom: 24px;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td {
+    text-align: left;
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  th {
+    background: var(--bg-alt);
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+  tr:last-child td { border-bottom: none; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="topbar">
+    <a href="readme.html">&larr; Back to readme.html</a>
+    <button class="theme-btn" id="themeBtn" onclick="toggleTheme()">Switch to Light Mode</button>
+  </div>
+
+  <div class="hero">
+    <h1>Studio Network Guide: Mother Sites vs. Standalone Sites</h1>
+    <p>
+      Quick reference explaining why <strong>Naughty America</strong> acts as a single mother site
+      containing all of its subsites' posts, while networks like <strong>Vixen Media Group</strong> keep
+      each studio on its own separate website.
+    </p>
+  </div>
+
+  <div class="callout">
+    <strong>Key Rule for Naughty America:</strong>
+    <code>www.naughtyamerica.com</code> is the <strong>mother site</strong>. All posts and scenes from its
+    <strong>79 subsites</strong> (including standalone brand domains like <code>myfriendshotmom.com</code>,
+    <code>mysistershotfriend.com</code>, <code>myfirstsexteacher.com</code>, <code>latinadultery.com</code>,
+    <code>americantradwife.com</code>, <code>naughtyoffice.com</code>, etc.) are published directly on
+    <code>www.naughtyamerica.com/scene/...</code> and are already included inside
+    <code>mainstudioinputfile/naughtyamerica.json</code> (13,118 scenes). You do <strong>not</strong> need to
+    scrape each Naughty America subsite separately.
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h3>Naughty America <span class="pill pill-green">Mother Site</span></h3>
+      <p>
+        One central domain (<code>www.naughtyamerica.com</code>) hosts all 79 series/subsites under
+        <code>/site/&lt;slug&gt;</code> and <code>/scene/&lt;slug&gt;-&lt;id&gt;</code>.
+      </p>
+      <ul>
+        <li><strong>Single DB file:</strong> <code>mainstudioinputfile/naughtyamerica.json</code> (13,118 scenes).</li>
+        <li><strong>Standalone &amp; redirecting brand domains:</strong> 33 verified brand domains map back to the same scenes on <code>www.naughtyamerica.com</code>.</li>
+        <li><strong>Partial exception:</strong> Partner site <code>tonightsgirlfriend.com</code> has its own larger catalog; only a subset (10 scenes) is cross-posted on <code>naughtyamerica.com</code>.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h3>Brazzers <span class="pill pill-green">Mother Site</span></h3>
+      <p>
+        <code>www.brazzers.com</code> is also a mother site — all sub-series (<code>Brazzers Exxtra</code>,
+        <code>ZZ Series</code>, <code>Big Tits at Work</code>, <code>Real Wife Stories</code>, etc.) are
+        published directly under <code>www.brazzers.com/video/&lt;id&gt;/&lt;slug&gt;</code>.
+      </p>
+      <ul>
+        <li><strong>Local DB file:</strong> <code>mainstudioinputfile/brazzers_nov_dec_2026.json</code>.</li>
+        <li>All series share the same Project1Service API and URL pattern.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h3>Vixen Media Group <span class="pill pill-amber">Separate Sites</span></h3>
+      <p>
+        Unlike Naughty America, <code>vixen.com</code> is <strong>not</strong> a mother site for Blacked,
+        Tushy, or Deeper (checking live URLs returns <code>HTTP 404</code> on <code>vixen.com</code> and
+        <strong>0 scene overlap</strong> across JSONs).
+      </p>
+      <ul>
+        <li><strong>9 separate studio domains &amp; JSONs:</strong> <code>vixen.com</code> (654), <code>blacked.com</code> (829), <code>blackedraw.com</code> (596), <code>tushy.com</code> (685), <code>tushyraw.com</code> (401), <code>deeper.com</code> (487), <code>slayed.com</code> (186), <code>milfy.com</code> (191), <code>wifey.com</code> (100).</li>
+        <li><strong>Combined membership portal:</strong> <code>vixenplus.com</code> bundles all 9 brands for subscribers, while public scene URLs stay on each brand's own domain.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>Naughty America — 33 Verified Brand Domains (All Found on Mother Site)</h2>
+  <input class="search-bar" type="text" placeholder="Filter brand domains..." oninput="filterTable('domainTable', this.value)" />
+  <div class="table-wrap">
+    <table id="domainTable">
+      <thead>
+        <tr><th>#</th><th>Series / Subsite</th><th>Brand Domain</th><th>Behavior</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <h2>Naughty America — All 79 Subsites in <code>naughtyamerica.json</code> (13,118 Scenes)</h2>
+  <input class="search-bar" type="text" placeholder="Filter all 79 subsites..." oninput="filterTable('subsiteTable', this.value)" />
+  <div class="table-wrap">
+    <table id="subsiteTable">
+      <thead>
+        <tr><th>#</th><th>Subsite Name</th><th>Scenes in Mother Site DB</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+const BRAND_DOMAINS = [
+  ["American Tradwife", "americantradwife.com", "Live standalone (also on naughtyamerica.com)"],
+  ["Diary of a Nanny", "diaryofananny.com", "Live standalone (also on naughtyamerica.com)"],
+  ["Fast Times", "fasttimesatnaughtyamerica.com", "Live standalone (also on naughtyamerica.com)"],
+  ["Latin Adultery", "latinadultery.com", "Live standalone (also on naughtyamerica.com)"],
+  ["My First Sex Teacher", "myfirstsexteacher.com", "Live standalone (also on naughtyamerica.com)"],
+  ["My Friend's Hot Mom", "myfriendshotmom.com", "Live standalone (also on naughtyamerica.com)"],
+  ["My Sister's Hot Friend", "mysistershotfriend.com", "Live standalone (also on naughtyamerica.com)"],
+  ["Perfect Fucking Strangers", "perfectfuckingstrangers.com", "Live standalone (also on naughtyamerica.com)"],
+  ["Tonight's Girlfriend", "tonightsgirlfriend.com", "Partner standalone (partial cross-post on NA)"],
+  ["Big Cock Bully", "bigcockbully.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Big Cock Hero", "bigcockhero.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Inside Naughty America", "insidenaughtyamerica.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["LA Sluts", "lasluts.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["My Girl Loves Anal", "mygirllovesanal.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["My Naughty Latin Maid", "mynaughtylatinmaid.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["My Naughty Massage", "mynaughtymassage.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Naughty America (Mother Site)", "naughtyamerica.com", "Main mother site"],
+  ["Naughty Athletics", "naughtyathletics.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Naughty Bookworms", "naughtybookworms.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Naughty Country Girls", "naughtycountrygirls.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Naughty Flipside", "naughtyflipside.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Naughty Office", "naughtyoffice.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Naughty Rich Girls", "naughtyrichgirls.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Naughty Weddings", "naughtyweddings.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Neighbor Affair", "neighboraffair.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Open Family", "openfamily.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Pornstar Wife", "pornstarwife.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Show My BF", "showmybf.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Sleazy Stepdad", "sleazystepdad.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Slut Step Mom", "slutstepmom.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Teens Love Cream", "teenslovecream.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Tonight's Fuck", "tonightsfuck.com", "Redirects -> naughtyamerica.com/site/..."],
+  ["Watch Your Wife", "watchyourwife.com", "Redirects -> naughtyamerica.com/site/..."]
+];
+
+const ALL_SUBSITES = [
+  ["My Friend's Hot Mom", 1345], ["My Sister's Hot Friend", 1253], ["Naughty Office", 917],
+  ["My First Sex Teacher", 869], ["I Have a Wife", 702], ["Naughty Bookworms", 626],
+  ["My Wife's Hot Friend", 529], ["Seduced By A Cougar", 499], ["Neighbor Affair", 477],
+  ["Housewife 1 on 1", 475], ["My Dad's Hot Girlfriend", 385], ["Latin Adultery", 360],
+  ["American Daydreams", 332], ["Dirty Wives Club", 292], ["My Friend's Hot Girl", 290],
+  ["PSE Porn Star Experience", 283], ["2 Chicks Same Time", 281], ["Thundercock", 242],
+  ["My Girlfriend's Busty Friend", 228], ["Naughty Athletics", 224], ["Ass Masterpiece", 203],
+  ["Naughty America", 194], ["My Daughter's Hot Friend", 180], ["Fast Times", 159],
+  ["Perfect Fucking Strangers", 132], ["Diary of a Milf", 123], ["Naughty Rich Girls", 108],
+  ["Pornstar Wife", 102], ["Real Girls Now", 100], ["Diary of a Nanny", 88],
+  ["Asian 1 On 1", 70], ["My Girl Loves Anal", 68], ["Naughty Weddings", 58],
+  ["Mrs. Creampie", 54], ["My Naughty Latin Maid", 53], ["My Naughty Massage", 48],
+  ["Office", 47], ["Socal Coeds", 46], ["Gym", 44], ["After School", 40],
+  ["Real Pornstars", 37], ["Classroom", 34], ["Dressing Room", 34], ["Milf Sugar Babes", 33],
+  ["Naughty Country Girls", 31], ["Summer Vacation", 27], ["College Sugar Babes", 26],
+  ["Big Cock Bully", 25], ["Open Family", 25], ["Dorm Room", 24], ["My Girlfriend", 24],
+  ["Watch Your Wife", 23], ["Naughty Flipside", 20], ["Wives on Vacation", 19], ["Spa", 17],
+  ["American Tradwife", 16], ["Party Girls", 15], ["T&A", 15], ["Teens Love Cream", 15],
+  ["Big Cock Hero", 11], ["Single Moms", 11], ["Lesbian Girl on Girl", 10],
+  ["Tonight's Girlfriend", 10], ["Spring Break", 9], ["FANS", 8], ["Inside Naughty America", 8],
+  ["Mom’s Money", 8], ["Fuck My Ass", 7], ["Sleazy Stepdad", 7], ["Tonight's Fuck", 6],
+  ["True Sex Stories", 6], ["Anal College", 5], ["Show My BF", 5], ["Super Sluts", 5],
+  ["LA Sluts", 4], ["The Passenger", 4], ["Slut Step Mom", 3], ["Trophy Wives", 3], ["Shows", 2]
+];
+
+function renderTables() {
+  const dBody = document.querySelector("#domainTable tbody");
+  dBody.innerHTML = BRAND_DOMAINS.map(([sub, dom, note], i) => {
+    const cls = note.startsWith("Live") ? "pill-cyan" : (note.startsWith("Partner") ? "pill-amber" : "pill-green");
+    return `<tr><td>${i + 1}</td><td><strong>${sub}</strong></td><td><code>${dom}</code></td><td><span class="pill ${cls}">${note}</span></td></tr>`;
+  }).join("");
+
+  const sBody = document.querySelector("#subsiteTable tbody");
+  sBody.innerHTML = ALL_SUBSITES.map(([name, cnt], i) =>
+    `<tr><td>${i + 1}</td><td><strong>${name}</strong></td><td>${cnt.toLocaleString()}</td></tr>`
+  ).join("");
+}
+
+function filterTable(tableId, query) {
+  const q = query.trim().toLowerCase();
+  document.querySelectorAll(`#${tableId} tbody tr`).forEach(tr => {
+    tr.style.display = tr.innerText.toLowerCase().includes(q) ? "" : "none";
+  });
+}
+
+function toggleTheme() {
+  const root = document.documentElement;
+  const isLight = root.getAttribute("data-theme") === "light";
+  root.setAttribute("data-theme", isLight ? "dark" : "light");
+  document.getElementById("themeBtn").textContent = isLight ? "Switch to Light Mode" : "Switch to Dark Mode";
+}
+
+renderTables();
+</script>
+</body>
+</html>
