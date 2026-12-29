@@ -319,6 +319,44 @@
     </table>
   </div>
 
+  <h2>Tube Sitemaps — 5-Field Direct Extraction (<code>title</code>, <code>upload_date</code>, <code>duration</code>, <code>thumbnail</code>, <code>models</code>)</h2>
+  <div class="grid-2">
+    <div class="card">
+      <h3>Latest Videos <span class="pill pill-green">All 11 Sites</span></h3>
+      <p>
+        <code>run_mode: latest_all_sites</code> in <code>daily-sitemap.yml</code> — crawls all 11 sites for
+        latest videos (<code>min_date</code> or last 3 days) + direct 5-field enrichment (<code>enrich_limit=500</code>/site).
+      </p>
+    </div>
+    <div class="card">
+      <h3>First → Last Page Backfill <span class="pill pill-amber">Single Site Only</span></h3>
+      <p>
+        <code>run_mode: full_single_site</code> — crawls first page to last page with unlimited direct 5-field
+        enrichment (<code>enrich_limit=0</code>, 350m timeout) for <strong>1 selected site</strong> at a time.
+      </p>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>#</th><th>Tube Site</th><th>Score</th><th>Extracted Fields &amp; Method</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td><strong><code>4kporno.xxx</code></strong></td><td><span class="pill pill-green">5/5</span></td><td>XML <code>&lt;video:*&gt;</code> + direct page (<code>title</code>, <code>upload_date</code>, <code>duration</code>, <code>thumbnail</code>, <code>models</code>)</td></tr>
+        <tr><td>2</td><td><strong><code>fpo.xxx</code></strong></td><td><span class="pill pill-green">5/5</span></td><td>XML <code>&lt;video:*&gt;</code> + direct <code>/models/</code> links</td></tr>
+        <tr><td>3</td><td><strong><code>freepornvideos.xxx</code></strong></td><td><span class="pill pill-green">5/5</span></td><td>Direct JSON-LD + <code>/models/</code> links</td></tr>
+        <tr><td>4</td><td><strong><code>fullvideosporn.com</code></strong></td><td><span class="pill pill-green">5/5</span></td><td>Direct inline JS <code>actors</code> / <code>Porn-stars:</code> + <code>og:video:duration</code></td></tr>
+        <tr><td>5</td><td><strong><code>watchporn.to</code></strong></td><td><span class="pill pill-green">5/5</span></td><td>XML <code>&lt;video:*&gt;</code> + direct page JSON-LD &amp; <code>content_url</code></td></tr>
+        <tr><td>6</td><td><strong><code>xozilla.com</code></strong></td><td><span class="pill pill-green">5/5</span></td><td>XML sitemap + direct <code>Duration: Xmin Ysec</code> &amp; models</td></tr>
+        <tr><td>7</td><td><strong><code>eporner.com</code></strong></td><td><span class="pill pill-green">5/5</span></td><td>Direct JSON-LD <code>VideoObject</code> + meta <code>Starring:</code> models</td></tr>
+        <tr><td>8</td><td><strong><code>pornhd3x.tv</code></strong></td><td><span class="pill pill-green">5/5</span></td><td>Direct <code>/pornstar/</code> + title/URL <code>DD.MM.YYYY</code> date + HLS <code>.m3u8</code> duration probe</td></tr>
+        <tr><td>9</td><td><strong><code>xmegadrive.com</code></strong></td><td><span class="pill pill-green">5/5</span></td><td>XML <code>&lt;lastmod&gt;</code> + direct page (all 5 on tagged scenes)</td></tr>
+        <tr><td>10</td><td><strong><code>porntrex.com</code></strong></td><td><span class="pill pill-green">5/5</span></td><td>XML sitemap + direct page (all 5 when not rate-limited)</td></tr>
+        <tr><td>11</td><td><strong><code>xxvideoss.org</code></strong></td><td><span class="pill pill-amber">4/5</span></td><td><code>title</code>, <code>upload_date</code>, <code>thumbnail</code>, <code>models</code> (<code>#tag</code>) — page has no duration</td></tr>
+      </tbody>
+    </table>
+  </div>
+
   <h2>Naughty America — 33 Verified Brand Domains (All Found on Mother Site)</h2>
   <input class="search-bar" type="text" placeholder="Filter brand domains..." oninput="filterTable('domainTable', this.value)" />
   <div class="table-wrap">
