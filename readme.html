@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>GitHub Auto Adult Downloader — Architecture &amp; How It Works</title>
+<style>
+  :root {
+    --bg: #0a0d14;
+    --bg-alt: #101521;
+    --card: #151c2c;
+    --card-hover: #1b2438;
+    --border: #253047;
+    --text: #e8edf7;
+    --muted: #93a4c0;
+    --accent: #6366f1;
+    --accent-2: #818cf8;
+    --green: #10b981;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --cyan: #06b6d4;
+    --code-bg: #0c101a;
+    --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  }
+
+  [data-theme="light"] {
+    --bg: #f6f8fc;
+    --bg-alt: #ffffff;
+    --card: #ffffff;
+    --card-hover: #f1f5f9;
+    --border: #dce3ef;
+    --text: #0f172a;
+    --muted: #475569;
+    --accent: #4f46e5;
+    --accent-2: #4338ca;
+    --green: #059669;
+    --amber: #d97706;
+    --red: #dc2626;
+    --cyan: #0891b2;
+    --code-bg: #f1f5f9;
+    --shadow: 0 6px 20px rgba(15, 23, 42, 0.07);
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.65;
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 250px minmax(0, 1fr);
+    min-height: 100vh;
+  }
+
+  /* Sidebar */
+  aside {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
+    background: var(--bg-alt);
+    border-right: 1px solid var(--border);
+    padding: 24px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 800;
+    font-size: 16px;
+    letter-spacing: -0.02em;
+  }
+  .brand-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, var(--accent), var(--cyan));
+    box-shadow: 0 0 12px var(--accent);
+  }
+  nav {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  nav a {
+    text-decoration: none;
+    color: var(--muted);
+    font-size: 13.5px;
+    font-weight: 500;
+    padding: 7px 10px;
+    border-radius: 8px;
+    transition: background 0.15s, color 0.15s;
+  }
+  nav a:hover {
+    background: var(--card-hover);
+    color: var(--text);
+  }
+  .theme-btn {
+    margin-top: auto;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .theme-btn:hover { border-color: var(--accent); }
+
+  /* Main content */
+  main {
+    max-width: 1040px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 36px 32px 80px;
+  }
+
+  .hero {
+    background: linear-gradient(135deg, rgba(99,102,241,0.16), rgba(6,182,212,0.10));
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 28px 30px;
+    margin-bottom: 32px;
+    box-shadow: var(--shadow);
+  }
+  .hero h1 {
+    margin: 0 0 8px;
+    font-size: 28px;
+    letter-spacing: -0.02em;
+  }
+  .hero p {
+    margin: 0 0 16px;
+    color: var(--muted);
+    font-size: 15px;
+    max-width: 780px;
+  }
+  .badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .badge.accent { border-color: rgba(99,102,241,0.5); color: var(--accent-2); }
+  .badge.green  { border-color: rgba(16,185,129,0.5); color: var(--green); }
+  .badge.cyan   { border-color: rgba(6,182,212,0.5); color: var(--cyan); }
+  .badge.amber  { border-color: rgba(245,158,11,0.5); color: var(--amber); }
+
+  section {
+    margin-bottom: 40px;
+    scroll-margin-top: 24px;
+  }
+  h2 {
+    font-size: 20px;
+    margin: 0 0 14px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+    letter-spacing: -0.01em;
+  }
+  h3 {
+    font-size: 15.5px;
+    margin: 18px 0 8px;
+    color: var(--accent-2);
+  }
+  p { margin: 0 0 12px; }
+  ul, ol { margin: 0 0 14px; padding-left: 20px; }
+  li { margin-bottom: 6px; }
+
+  /* Cards & Grids */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 14px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 14px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px;
+    box-shadow: var(--shadow);
+  }
+  .card-title {
+    font-weight: 700;
+    font-size: 14.5px;
+    margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .card p, .card li {
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+
+  /* Pipeline Flow */
+  .flow {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px;
+    margin: 14px 0 18px;
+  }
+  .flow-step {
+    position: relative;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-top: 3px solid var(--accent);
+    border-radius: 12px;
+    padding: 14px 15px;
+  }
+  .flow-step:nth-child(2) { border-top-color: var(--cyan); }
+  .flow-step:nth-child(3) { border-top-color: var(--amber); }
+  .flow-step:nth-child(4) { border-top-color: var(--green); }
+  .flow-step:nth-child(5) { border-top-color: #a855f7; }
+  .step-num {
+    font-size: 11px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .step-name {
+    font-size: 14.5px;
+    font-weight: 700;
+    margin-bottom: 6px;
+  }
+  .step-desc {
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  /* Tables */
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--card);
+    margin: 12px 0 16px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+  }
+  th, td {
+    text-align: left;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--bg-alt);
+    font-weight: 700;
+    font-size: 12.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+  tr:last-child td { border-bottom: none; }
+
+  /* Code blocks */
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    padding: 1px 6px;
+    border-radius: 5px;
+  }
+  .code-block {
+    position: relative;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin: 10px 0 16px;
+    overflow: hidden;
+  }
+  .code-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 7px 12px;
+    background: var(--bg-alt);
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .copy-btn {
+    background: var(--card);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 3px 9px;
+    font-size: 11.5px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .copy-btn:hover { border-color: var(--accent); }
+  pre {
+    margin: 0;
+    padding: 14px 16px;
+    overflow-x: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+
+  .callout {
+    border-left: 4px solid var(--accent);
+    background: var(--card);
+    border-top: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 16px;
+    margin: 14px 0;
+    font-size: 13.5px;
+  }
+  .callout.green { border-left-color: var(--green); }
+  .callout.amber { border-left-color: var(--amber); }
+
+  .pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .pill-exact  { background: rgba(16,185,129,0.18); color: var(--green); }
+  .pill-high   { background: rgba(99,102,241,0.20); color: var(--accent-2); }
+  .pill-med    { background: rgba(245,158,11,0.20); color: var(--amber); }
+  .pill-low    { background: rgba(148,163,184,0.20); color: var(--muted); }
+
+  .tree {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.8px;
+    line-height: 1.65;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px;
+    overflow-x: auto;
+    white-space: pre;
+  }
+
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; }
+    aside {
+      position: static;
+      height: auto;
+      border-right: none;
+      border-bottom: 1px solid var(--border);
+    }
+    main { padding: 22px 16px 60px; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>Auto Adult Downloader</span>
+    </div>
+    <nav>
+      <a href="#overview">1. Overview &amp; Pipeline</a>
+      <a href="#structure">2. Folder Structure</a>
+      <a href="#metadata">3. Studio Metadata Lookup</a>
+      <a href="#matching">4. 4-Stage Matching Engine</a>
+      <a href="#download">5. Download &amp; VOE Upload</a>
+      <a href="#workflows">6. GitHub Actions Workflows</a>
+      <a href="#tracking">7. Tracking &amp; Reports</a>
+      <a href="#cli">8. Local CLI Usage</a>
+    </nav>
+    <button class="theme-btn" id="themeBtn" onclick="toggleTheme()">Switch to Light Mode</button>
+  </aside>
+
+  <main>
+    <div class="hero" id="overview">
+      <h1>GitHub Auto Adult Downloader</h1>
+      <p>
+        An end-to-end automated pipeline that takes mainstream studio scene URLs (from
+        <code>mainstudioinputfile/</code>), resolves rich scene metadata, matches them across
+        <strong>3.3+ million</strong> tube-site sitemap records using a 4-stage scoring &amp; visual-hashing
+        engine, downloads the highest-confidence stream via <code>yt-dlp</code> + <code>aria2c</code> +
+        <code>ffmpeg</code>, renames the file to its original title &amp; date, uploads it to
+        <strong>VOE.sx</strong>, and tracks every completed or failed URL back to GitHub.
+      </p>
+      <div class="badges">
+        <span class="badge accent">Python 3.12</span>
+        <span class="badge cyan">19 Studio Metadata DBs</span>
+        <span class="badge green">15 Tube Sitemap Indexes (~3.38M records)</span>
+        <span class="badge amber">Manual-Only GitHub Actions</span>
+      </div>
+    </div>
+
+    <section>
+      <h2>1. End-to-End Pipeline</h2>
+      <div class="flow">
+        <div class="flow-step">
+          <div class="step-num">Step 1 · Input</div>
+          <div class="step-name">Studio Queue</div>
+          <div class="step-desc">
+            Reads <code>mainstudioinputfile/adultupdater_output.json</code> and
+            <code>mainstudioinputfile/inputstudiolink.txt</code>, skipping upcoming or already-done URLs.
+          </div>
+        </div>
+        <div class="flow-step">
+          <div class="step-num">Step 2 · Enrich</div>
+          <div class="step-name">Metadata Lookup</div>
+          <div class="step-desc">
+            Extracts title, models, subsite, upload date, runtime, and poster from local studio JSONs,
+            GitHub DBs, or live page / API.
+          </div>
+        </div>
+        <div class="flow-step">
+          <div class="step-num">Step 3 · Match</div>
+          <div class="step-name">4-Stage Finder</div>
+          <div class="step-desc">
+            Pre-filters 3.38M sitemap lines, scores metadata, deduplicates mirrors, and compares poster
+            thumbnails (dHash + RGB).
+          </div>
+        </div>
+        <div class="flow-step">
+          <div class="step-num">Step 4 · Fetch</div>
+          <div class="step-name">Download &amp; Rename</div>
+          <div class="step-desc">
+            <code>adult.py</code> extracts streams, downloads with 8 parallel connections
+            (<code>aria2c</code>/<code>yt-dlp</code>), and renames to original title + date.
+          </div>
+        </div>
+        <div class="flow-step">
+          <div class="step-num">Step 5 · Publish</div>
+          <div class="step-name">VOE.sx &amp; Sync</div>
+          <div class="step-desc">
+            Uploads to VOE.sx, records completed URLs in <code>alreadydownloaduploadedurls.txt</code>,
+            and syncs tracking files to GitHub.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="structure">
+      <h2>2. Repository Folder Structure</h2>
+      <div class="tree">githubautoadult/
+├── videofinder.py                  # 4-stage matching engine, HTML report generator, auto-download orchestrator
+├── adult.py                        # Multi-host stream extractor, yt-dlp/aria2c/ffmpeg downloader, renamer, VOE.sx uploader
+├── cleanup_runs.py                 # Deletes old completed GitHub Actions runs, logs, artifacts, and caches
+├── requirements.txt                # Python dependencies (beautifulsoup4, curl_cffi, requests, yt-dlp, Pillow)
+├── alreadydownloaduploadedurls.txt # Completed studio URLs (automatically skipped on future runs)
+├── errors_facing_urls.txt          # Failed URLs with classified error reasons
+├── video_finder_results.html       # Interactive HTML report of the latest search + download status
+├── readme.html                     # This documentation page
+│
+├── mainstudioinputfile/            # All mainstream studio inputs &amp; local metadata databases
+│   ├── inputstudiolink.txt         # Manual list of studio URLs to match &amp; download (1 URL per line)
+│   ├── adultupdater_output.json    # Latest releases scraped across 42 studios by adultupdates/adultupdater.py
+│   ├── brazzers_nov_dec_2026.json  # Local Brazzers scene database
+│   ├── naughtyamerica.json         # Local Naughty America database (13,118 scenes)
+│   └── *.json                      # 16 studio DBs (blacked, blackedraw, deeper, vixen, tushy, tushyraw,
+│                                   #   slayed, milfy, wifey, nubilefilms, nubilesporn, momsteachsex,
+│                                   #   nfbusty, girlsonlyporn, hotcrazymess, thatsitcomshow)
+│
+├── dailysitemap/                   # Tube-site sitemap indexes searched by videofinder.py (~3.38M records)
+│   ├── fetch_daily_sitemaps.py     # XML sitemap crawler with auto-splitting (&lt;95 MiB per file)
+│   └── *.json                      # 15 sitemap JSONs (4kporno, eporner, fpo, freepornvideos, fullvideosporn1/2,
+│                                   #   pornhd3x, pornhoarder, porntrex1/2, pornx, watchporn, xmegadrive, xozilla, xxvideoss)
+│
+├── adultupdates/                   # Studio release tracker
+│   ├── adultupdater.py             # Scrapes 42 studios / ThePornDB API -&gt; mainstudioinputfile/adultupdater_output.json
+│   └── requirements.txt
+│
+└── .github/workflows/              # All workflows are MANUAL-ONLY (workflow_dispatch)
+    ├── download.yml                # Auto Adult Downloader (main matcher + downloader + VOE uploader)
+    ├── daily-sitemap.yml           # Daily Sitemap Collector (updates dailysitemap/*.json)
+    ├── daily-update.yml            # Daily Adult Updater (updates mainstudioinputfile/adultupdater_output.json)
+    └── cleanup.yml                 # Cleanup Actions Runs &amp; Storage</div>
+    </section>
+
+    <section id="metadata">
+      <h2>3. How Studio Metadata Is Resolved</h2>
+      <p>
+        Before scanning tube sitemaps, <code>videofinder.py</code> builds a rich <code>QueryInput</code>
+        object containing <code>title</code>, <code>slug_title</code>, <code>subsite</code>,
+        <code>models</code>, <code>upload_date</code>, <code>duration_sec</code>, <code>image_path</code>,
+        and <code>scene_id</code>. It checks sources in this exact priority order:
+      </p>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">1. Local Studio DBs <code>mainstudioinputfile/*.json</code></div>
+          <p>
+            <code>lookup_local_studio_db()</code> checks studio-matching JSONs (such as
+            <code>brazzers_nov_dec_2026.json</code>, <code>blacked.json</code>, <code>vixen.json</code>,
+            <code>tushy.json</code>, etc.) and <code>adultupdater_output.json</code>. It automatically
+            handles both standard JSON arrays and the <code>adultinfo</code> duplicate-key format
+            (<code>title | models | date/runtime</code> + <code>main video thumnail url</code>).
+          </p>
+        </div>
+        <div class="card">
+          <div class="card-title">2. Naughty America DB <code>naughtyamerica.json</code></div>
+          <p>
+            <code>lookup_naughtyamerica_db()</code> loads and caches all 13,118 scenes directly from local
+            <code>mainstudioinputfile/naughtyamerica.json</code> (no network call required), falling back to
+            <code>dokkarrr/adultinfo</code> on GitHub if the local file is missing.
+          </p>
+        </div>
+        <div class="card">
+          <div class="card-title">3. Live Webpage &amp; Project1Service API</div>
+          <p>
+            If a scene isn't in local JSONs, <code>fetch_page_metadata()</code> fetches the URL using
+            <code>urllib</code> with a <code>curl_cffi</code> Chrome-impersonation fallback. For Brazzers
+            and other Project1 sites, it extracts the JWT and queries
+            <code>site-api.project1service.com/v2/releases/&lt;id&gt;</code>; otherwise it parses JSON-LD
+            and OpenGraph tags.
+          </p>
+        </div>
+        <div class="card">
+          <div class="card-title">4. CLI Overrides &amp; URL Slug Fallback</div>
+          <p>
+            Any <code>--title</code>, <code>--models</code>, <code>--date</code>, <code>--duration</code>,
+            or <code>--image</code> arguments (passed by <code>download.yml</code> or manually) override
+            or fill missing fields. If every source fails, the URL path slug and numeric scene ID are still
+            used for matching.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section id="matching">
+      <h2>4. The 4-Stage Matching Engine (<code>videofinder.py</code>)</h2>
+      <p>
+        <code>search_pipeline()</code> scans every tube-site <code>.json</code> file in
+        <code>dailysitemap/</code> using a fast-to-slow funnel so 3.38 million records finish in ~6–15 seconds.
+      </p>
+
+      <h3>Stage 1 — Fast Raw-Line Pre-Filter</h3>
+      <p>
+        Builds a compact set of lowercase pre-filter terms: model name words (&ge; 3 chars),
+        <code>scene_id</code>, or (if no models are known) the top 5 longest non-stopword tokens from
+        <code>title</code> / <code>slug_title</code>. Each sitemap file is streamed line-by-line, and
+        <code>json.loads()</code> is skipped on &gt;99.9% of lines that don't contain any pre-filter term.
+      </p>
+
+      <h3>Stage 2 — Metadata Scoring &amp; Canonical Deduplication</h3>
+      <p>
+        Every candidate that passes Stage 1 must match at least a model, a studio <code>scene_id</code>,
+        or &ge; 2 title/slug tokens; otherwise it scores <code>0</code>. Surviving records are scored as follows:
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Signal</th>
+              <th>Points</th>
+              <th>Scoring Logic</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Models</strong></td>
+              <td><code>0</code> to <code>+35</code></td>
+              <td>All models matched = <code>+35</code>; primary (1st) performer matched = <code>+28</code> to <code>+35</code>; secondary only = up to <code>+25</code>.</td>
+            </tr>
+            <tr>
+              <td><strong>Upload Date</strong></td>
+              <td><code>-25</code> to <code>+30</code></td>
+              <td>Same day = <code>+30</code>; &plusmn;1d = <code>+26</code>; &plusmn;3d = <code>+18</code>; &plusmn;7d = <code>+8</code>; 8–30d = <code>0</code>; <strong>&gt;30 days off = <code>-25</code> penalty</strong>. Missing date = <code>0</code>.</td>
+            </tr>
+            <tr>
+              <td><strong>Runtime / Duration</strong></td>
+              <td><code>-20</code> or <code>+30</code></td>
+              <td>Within <strong>&plusmn;60 seconds</strong> = <code>+30</code>; &gt;60s off = <code>-20</code> penalty. Missing duration = <code>0</code> (neutral).</td>
+            </tr>
+            <tr>
+              <td><strong>Studio Scene ID</strong></td>
+              <td><code>+35</code></td>
+              <td>Exact studio <code>scene_id</code> found in candidate title or URL. Tube sites' own <code>/videos/&lt;id&gt;/</code> path segments are stripped first to prevent false ID collisions.</td>
+            </tr>
+            <tr>
+              <td><strong>Subsite &amp; Studio</strong></td>
+              <td>up to <code>+17</code></td>
+              <td>Subsite/series match = <code>+12</code>; studio name match = <code>+5</code>.</td>
+            </tr>
+            <tr>
+              <td><strong>Title / Slug Similarity</strong></td>
+              <td>up to <code>+30</code><br><em>(or <code>+75</code> if no models)</em></td>
+              <td>Token overlap + <code>SequenceMatcher</code> ratio against both DB title and URL slug. Weighted higher (with a <code>+20</code> exact-phrase bonus) when <code>models</code> is empty.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li>Only candidates with <code>score &ge; 35.0</code> (<code>--min-score</code>) are kept.</li>
+        <li><strong>Canonical Deduplication:</strong> Multilingual mirrors (e.g. <code>/de/video/123/</code> and <code>/video/123/</code>) are merged under one canonical key, preferring the English URL and storing alternates under <code>mirrors</code>.</li>
+      </ul>
+
+      <h3>Stage 3 — Concurrent Poster / Thumbnail Visual Matching</h3>
+      <p>
+        Using an 8-worker thread pool (when <code>image_path</code> is available and <code>--no-thumbs</code>
+        is not set), the top 20 candidates' thumbnails (from JSON or page <code>og:image</code>) are compared
+        against the source studio poster using <strong>70% 64-bit dHash + 30% RGB histogram cosine similarity</strong>,
+        adding up to <code>+25.0</code> points.
+      </p>
+
+      <h3>Stage 4 — Optional Video Frame Analysis</h3>
+      <p>
+        If a reference video is provided via <code>--video</code>, OpenCV samples 8 evenly spaced keyframes
+        and compares frame dHashes against the top 8 candidates' <code>content_url</code> for up to
+        <code>+25.0</code> additional points.
+      </p>
+
+      <h3>Confidence Labels &amp; Eligibility</h3>
+      <div class="grid-3">
+        <div class="card">
+          <div class="card-title">Confidence Tiers</div>
+          <p>
+            <span class="pill pill-exact">EXACT &ge; 95</span><br>
+            <span class="pill pill-high">HIGH &ge; 75</span><br>
+            <span class="pill pill-med">MEDIUM &ge; 55</span><br>
+            <span class="pill pill-low">LOW &lt; 55</span>
+          </p>
+        </div>
+        <div class="card">
+          <div class="card-title">Auto-Download Threshold</div>
+          <p>
+            Requires <strong><code>score &ge; 55.0</code></strong> (<code>--min-download-score</code>).
+            If no match reaches 55.0, the item is marked <code>SKIPPED</code> so wrong videos are never downloaded.
+          </p>
+        </div>
+        <div class="card">
+          <div class="card-title">Host Exclusions &amp; Fallback</div>
+          <p>
+            Unreliable hosts (<code>pornx.to</code>, <code>analdin.com</code>, etc.) and CI-blocked hosts
+            (<code>pornhoarder.*</code> without a proxy) are skipped. Tries up to the top <strong>5</strong>
+            eligible matches and their mirrors in score order.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section id="download">
+      <h2>5. Download, Rename &amp; VOE.sx Upload (<code>adult.py</code>)</h2>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Extraction &amp; Multi-Connection Download</div>
+          <p>
+            <code>adult.py</code> combines custom site extractors (JS packer unpacker, base64/txxx decoders,
+            iframe/player scrapers) with <code>yt-dlp</code>, <code>aria2c</code> (8 parallel connections by
+            default), and <code>ffmpeg</code> for HLS/DASH muxing. Supports optional <code>--proxy</code> and
+            Cloudflare WARP fallback locally.
+          </p>
+        </div>
+        <div class="card">
+          <div class="card-title">Auto-Rename &amp; VOE.sx Upload</div>
+          <p>
+            After downloading, the video is renamed to <code>&lt;Original Title&gt; (&lt;Original Date&gt;).mp4</code>
+            and uploaded directly to <strong>VOE.sx</strong> via its upload server API. On success, the studio
+            URL is immediately appended to <code>alreadydownloaduploadedurls.txt</code> and synced to GitHub via
+            the Contents API so progress is never lost even if a long job hits the 350-minute timeout.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section id="workflows">
+      <h2>6. GitHub Actions Workflows (Manual-Only)</h2>
+      <div class="callout amber">
+        <strong>Manual-Only Mode:</strong> All <code>schedule</code> (<code>cron</code>) triggers have been
+        removed from every workflow in <code>.github/workflows/</code>. Workflows only run when you click
+        <strong>Run workflow</strong> in the GitHub Actions tab.
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Workflow</th>
+              <th>File</th>
+              <th>What It Does</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Auto Adult Downloader</strong></td>
+              <td><code>.github/workflows/download.yml</code></td>
+              <td>
+                <strong>mode = <code>videofinder</code> (blank URL/models/title):</strong> Reads
+                <code>mainstudioinputfile/adultupdater_output.json</code> +
+                <code>mainstudioinputfile/inputstudiolink.txt</code>, matches, downloads, uploads to VOE.sx,
+                and commits tracking files.<br>
+                <strong>mode = <code>videofinder</code> (with URL/models/title):</strong> Runs a single manual search.<br>
+                <strong>mode = <code>direct</code> (with URL):</strong> Downloads that URL directly via <code>adult.py</code>.
+              </td>
+            </tr>
+            <tr>
+              <td><strong>Daily Sitemap Collector</strong></td>
+              <td><code>.github/workflows/daily-sitemap.yml</code></td>
+              <td>
+                Runs <code>dailysitemap/fetch_daily_sitemaps.py</code> across 11 tube sites (or selected sites/date
+                ranges), merges new video URLs without wiping older records, auto-splits files at &lt;95 MiB, and
+                commits updated <code>dailysitemap/*.json</code>.
+              </td>
+            </tr>
+            <tr>
+              <td><strong>Daily Adult Updater</strong></td>
+              <td><code>.github/workflows/daily-update.yml</code></td>
+              <td>
+                Runs <code>adultupdates/adultupdater.py</code> across 42 mainstream studios and commits the latest
+                releases to <code>mainstudioinputfile/adultupdater_output.json</code>.
+              </td>
+            </tr>
+            <tr>
+              <td><strong>Cleanup Actions Runs &amp; Storage</strong></td>
+              <td><code>.github/workflows/cleanup.yml</code></td>
+              <td>
+                Runs <code>cleanup_runs.py</code> to delete old completed GitHub Actions runs, logs, artifacts,
+                and caches while keeping active runs untouched.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tracking">
+      <h2>7. Tracking Files &amp; HTML Report</h2>
+      <div class="grid-3">
+        <div class="card">
+          <div class="card-title"><code>alreadydownloaduploadedurls.txt</code></div>
+          <p>
+            Stores every studio URL that finished downloading and uploading to VOE.sx. Synced to GitHub right
+            after each upload and automatically skipped on all future runs.
+          </p>
+        </div>
+        <div class="card">
+          <div class="card-title"><code>errors_facing_urls.txt</code></div>
+          <p>
+            Logs failed items in <code>main_url + matched_url = ERROR_TYPE: detail</code> format
+            (<code>VIDEO_STREAM_EXTRACTION_FAILED</code>, <code>DOWNLOAD_FAILED</code>,
+            <code>DOWNLOAD_COMPLETE_UPLOAD_FAILED</code>, etc.).
+          </p>
+        </div>
+        <div class="card">
+          <div class="card-title"><code>video_finder_results.html</code></div>
+          <p>
+            Standalone interactive dark-mode report generated by <code>videofinder.py</code> showing the source
+            scene, per-signal score breakdown, site filters, mirrors, download status, and VOE.sx embed URL.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section id="cli">
+      <h2>8. Running Locally (CLI Examples)</h2>
+
+      <div class="code-block">
+        <div class="code-head">
+          <span>Install Dependencies</span>
+          <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+        </div>
+        <pre>pip install -r requirements.txt</pre>
+      </div>
+
+      <div class="code-block">
+        <div class="code-head">
+          <span>Batch Match, Download &amp; Upload from mainstudioinputfile/inputstudiolink.txt</span>
+          <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+        </div>
+        <pre>python videofinder.py</pre>
+      </div>
+
+      <div class="code-block">
+        <div class="code-head">
+          <span>Search &amp; Match a Single Studio Scene URL (Search Only, No Download)</span>
+          <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+        </div>
+        <pre>python videofinder.py --no-download --url "https://www.blacked.com/videos/angela-white-fucks-jason-luv"</pre>
+      </div>
+
+      <div class="code-block">
+        <div class="code-head">
+          <span>Direct Video Download via adult.py (8 Parallel Connections)</span>
+          <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+        </div>
+        <pre>python adult.py -o downloads -c 8 "https://www.4kporno.xxx/videos/..."</pre>
+      </div>
+
+      <div class="code-block">
+        <div class="code-head">
+          <span>Update Tube-Site Sitemaps from a Specific Date Onward</span>
+          <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+        </div>
+        <pre>python dailysitemap/fetch_daily_sitemaps.py --min-date 2026-12-25</pre>
+      </div>
+
+      <div class="code-block">
+        <div class="code-head">
+          <span>Fetch Latest Mainstream Studio Releases</span>
+          <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+        </div>
+        <pre>python adultupdates/adultupdater.py --mode from-today --sites all --limit 5 --output mainstudioinputfile/adultupdater_output.json</pre>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+function toggleTheme() {
+  const root = document.documentElement;
+  const isLight = root.getAttribute("data-theme") === "light";
+  root.setAttribute("data-theme", isLight ? "dark" : "light");
+  document.getElementById("themeBtn").textContent = isLight ? "Switch to Light Mode" : "Switch to Dark Mode";
+}
+
+function copyCode(btn) {
+  const text = btn.closest(".code-block").querySelector("pre").innerText;
+  navigator.clipboard.writeText(text).then(() => {
+    const old = btn.textContent;
+    btn.textContent = "Copied!";
+    setTimeout(() => { btn.textContent = old; }, 1400);
+  });
+}
+</script>
+</body>
+</html>
