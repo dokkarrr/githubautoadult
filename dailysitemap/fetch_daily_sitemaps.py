@@ -294,6 +294,119 @@ def _passes_filters(
     return True
 
 
+def _parse_iso_or_clock_duration(raw: str) -> str:
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if s.isdigit():
+        return s
+    m_iso = re.match(r"^P?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", s, re.I)
+    if m_iso and any(m_iso.groups()):
+        h, mins, sec = (int(x or 0) for x in m_iso.groups())
+        return str(h * 3600 + mins * 60 + sec)
+    m_min = re.match(r"^(\d+(?:\.\d+)?)\s*(?:min|mins|minutes?)$", s, re.I)
+    if m_min:
+        return str(int(float(m_min.group(1)) * 60))
+    parts = s.split(":")
+    if len(parts) in (2, 3) and all(p.isdigit() for p in parts):
+        nums = [int(p) for p in parts]
+        return str(nums[0] * 60 + nums[1] if len(nums) == 2 else nums[0] * 3600 + nums[1] * 60 + nums[2])
+    return ""
+
+
+def _enrich_record_from_page(rec: dict) -> bool:
+    """Directly fetch a video page HTML to fill missing title, models, upload_date, duration, and thumbnail."""
+    url = str(rec.get("url") or "").strip()
+    if not url:
+        return False
+    page_html = ""
+    try:
+        r = requests.get(url, headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"}, timeout=12)
+        if r.status_code == 200 and r.text:
+            page_html = r.text
+    except Exception:
+        pass
+    if not page_html:
+        try:
+            from curl_cffi import requests as cf_requests  # type: ignore
+            r = cf_requests.get(url, impersonate="chrome", timeout=12)
+            if r.status_code == 200 and r.text:
+                page_html = r.text
+        except Exception:
+            return False
+    if not page_html:
+        return False
+
+    updated = False
+    models = list(rec.get("models") or [])
+    for block in re.findall(r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', page_html, re.S | re.I):
+        try:
+            obj = json.loads(block.strip())
+        except Exception:
+            continue
+        items = obj if isinstance(obj, list) else [obj]
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if item.get("name"):
+                t = html_lib.unescape(str(item["name"]).split("|")[0].strip())
+                if t and (not rec.get("title") or len(t) > len(str(rec.get("title", "")))):
+                    rec["title"] = t
+                    updated = True
+            if item.get("uploadDate"):
+                iso = str(item["uploadDate"])[:10]
+                if re.fullmatch(r"\d{4}-\d{2}-\d{2}", iso):
+                    rec["upload_date"] = _format_upload_date(iso)
+                    rec["lastmod"] = iso
+                    updated = True
+            if item.get("duration") and not rec.get("duration"):
+                dur = _parse_iso_or_clock_duration(str(item["duration"]))
+                if dur:
+                    rec["duration"] = dur
+                    updated = True
+            thumb = item.get("thumbnailUrl")
+            if thumb and not rec.get("thumbnail"):
+                rec["thumbnail"] = html_lib.unescape(str(thumb[0] if isinstance(thumb, list) else thumb).strip())
+                updated = True
+            actors = item.get("actor") or item.get("performer") or []
+            if isinstance(actors, dict):
+                actors = [actors]
+            for a in actors:
+                nm = html_lib.unescape(a.get("name", "").strip() if isinstance(a, dict) else str(a).strip())
+                if nm and nm not in models:
+                    models.append(nm)
+                    updated = True
+
+    if not rec.get("thumbnail"):
+        m = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', page_html, re.I)
+        if m:
+            rec["thumbnail"] = html_lib.unescape(m.group(1).strip())
+            updated = True
+    if not rec.get("duration"):
+        for pat in (
+            r'title="video duration is ([^"]+)"',
+            r'<meta[^>]+(?:property|name)=["\'](?:video:duration|duration)["\'][^>]+content=["\']([^"\']+)',
+        ):
+            m = re.search(pat, page_html, re.I)
+            if m:
+                dur = _parse_iso_or_clock_duration(m.group(1))
+                if dur:
+                    rec["duration"] = dur
+                    updated = True
+                    break
+    if not models:
+        for m in re.finditer(r'<a[^>]+href=["\'][^"\']*/(?:models?|pornstars?|actors?)/[^"\']+["\'][^>]*>([^<]{2,45})</a>', page_html, re.I):
+            nm = html_lib.unescape(m.group(1)).strip()
+            if nm and len(nm.split()) <= 4 and not re.search(r"\d", nm) and nm not in models:
+                models.append(nm)
+                updated = True
+                if len(models) >= 6:
+                    break
+    if models:
+        rec["models"] = models
+    return updated
+
+
 def _collect_site(
     name: str,
     index_url: str,
@@ -304,10 +417,13 @@ def _collect_site(
     include_terms: list[str],
     exclude_terms: list[str],
     english_only: bool,
+    enrich_pages: bool = False,
+    enrich_limit: int = 500,
 ) -> tuple[str, int, int]:
     session = requests.Session()
     records_by_url = _load_existing(name, min_date, english_only)
     before = len(records_by_url)
+    touched_urls: list[str] = []
 
     # Recursive BFS expansion: handles 1-level, 2-level, and 3-level nested <sitemapindex> + &amp; in <loc>
     queue: deque[str] = deque([index_url])
@@ -414,8 +530,24 @@ def _collect_site(
             if content_url:
                 rec["content_url"] = content_url
             records_by_url[u] = rec
+            touched_urls.append(u)
             if max_per_site and (len(records_by_url) - before) >= max_per_site:
                 break
+
+    # Optional direct-page enrichment for records missing thumbnail, duration, or models
+    enriched_count = 0
+    if enrich_pages:
+        to_enrich = [
+            records_by_url[u]
+            for u in touched_urls
+            if u in records_by_url
+            and (not records_by_url[u].get("thumbnail") or not records_by_url[u].get("duration") or not records_by_url[u].get("models"))
+        ]
+        if enrich_limit > 0:
+            to_enrich = to_enrich[:enrich_limit]
+        if to_enrich:
+            with ThreadPoolExecutor(max_workers=12) as epool:
+                enriched_count = sum(1 for ok in epool.map(_enrich_record_from_page, to_enrich) if ok)
 
     # Sort newest first and write clean JSON (auto-splitting if > 95 MiB)
     ordered = sorted(records_by_url.values(), key=lambda r: (r.get("lastmod", ""), r.get("url", "")), reverse=True)
@@ -425,7 +557,8 @@ def _collect_site(
     written = _write_split_json(name, ordered)
     added = len(ordered) - before
     files_note = ", ".join(p.name for p in written) if written else "none"
-    print(f"[OK] {name}: total={len(ordered):,} (+{added:,} new) -> {files_note}", flush=True)
+    enrich_note = f", enriched={enriched_count:,}" if enrich_pages else ""
+    print(f"[OK] {name}: total={len(ordered):,} (+{added:,} new{enrich_note}) -> {files_note}", flush=True)
     return name, len(ordered), added
 
 
@@ -469,10 +602,15 @@ def main() -> int:
     parser.add_argument("--max-child-sitemaps", type=int, default=0, help="Max child sitemaps per site index (0 = unlimited)")
     parser.add_argument("--max-per-site", type=int, default=0, help="Optional cap on new URLs per site (0 = unlimited)")
     parser.add_argument("--workers", type=int, default=4, help="Parallel site workers (default: 4)")
+    parser.add_argument("--enrich-pages", action="store_true", help="Directly fetch new video pages to fill missing thumbnail, duration, models, upload_date")
+    parser.add_argument("--no-enrich-pages", action="store_true", help="Disable automatic direct-page enrichment on --min-date/--today-only runs")
+    parser.add_argument("--enrich-limit", type=int, default=500, help="Max new/incomplete video pages to enrich per site (default: 500; 0 = unlimited)")
     args = parser.parse_args()
 
     if args.today_only:
         args.min_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    enrich_pages = (args.enrich_pages or bool(args.min_date)) and not args.no_enrich_pages
 
     inc_sites = set(_split_csv(args.sites))
     exc_sites = set(_split_csv(args.exclude_sites))
@@ -512,6 +650,8 @@ def main() -> int:
                 include_terms,
                 exclude_terms,
                 english_only,
+                enrich_pages,
+                args.enrich_limit,
             )
             for name, url in sources
         ]
