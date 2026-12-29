@@ -307,6 +307,10 @@ def _parse_iso_or_clock_duration(raw: str) -> str:
     m_min = re.match(r"^(\d+(?:\.\d+)?)\s*(?:min|mins|minutes?)$", s, re.I)
     if m_min:
         return str(int(float(m_min.group(1)) * 60))
+    m_ms = re.match(r"^(?:(\d+)h:?)?(\d+)m:?(\d+)s$", s, re.I)
+    if m_ms:
+        h, mins, sec = int(m_ms.group(1) or 0), int(m_ms.group(2)), int(m_ms.group(3))
+        return str(h * 3600 + mins * 60 + sec)
     parts = s.split(":")
     if len(parts) in (2, 3) and all(p.isdigit() for p in parts):
         nums = [int(p) for p in parts]
@@ -382,10 +386,23 @@ def _enrich_record_from_page(rec: dict) -> bool:
         if m:
             rec["thumbnail"] = html_lib.unescape(m.group(1).strip())
             updated = True
+    if not rec.get("upload_date"):
+        for pat in (
+            r'["\'](?:uploadDate|datePublished|dateCreated)["\']\s*:\s*["\'](\d{4}-\d{2}-\d{2})',
+            r'<meta[^>]+property=["\']article:published_time["\'][^>]+content=["\'](\d{4}-\d{2}-\d{2})',
+        ):
+            m = re.search(pat, page_html, re.I)
+            if m:
+                iso = m.group(1)
+                rec["upload_date"] = _format_upload_date(iso)
+                rec["lastmod"] = iso
+                updated = True
+                break
     if not rec.get("duration"):
         for pat in (
             r'title="video duration is ([^"]+)"',
-            r'<meta[^>]+(?:property|name)=["\'](?:video:duration|duration)["\'][^>]+content=["\']([^"\']+)',
+            r'<meta[^>]+(?:property|name)=["\'](?:og:video:duration|video:duration|duration)["\'][^>]+content=["\']([^"\']+)',
+            r'Duration:\s*(?:<[^>]+>\s*)*(\d+m:\d+s|\d+:\d+(?::\d+)?)',
         ):
             m = re.search(pat, page_html, re.I)
             if m:
@@ -395,9 +412,37 @@ def _enrich_record_from_page(rec: dict) -> bool:
                     updated = True
                     break
     if not models:
+        # 1. Inline JS schema "actors": [{"@type":"Person","name":"..."}] (e.g. fullvideosporn.com)
+        m_act = re.search(r'["\']actors?["\']\s*:\s*\[([^\]]+)\]', page_html, re.S | re.I)
+        if m_act:
+            for nm in re.findall(r'["\']name["\']\s*:\s*["\']([^"\']{2,45})["\']', m_act.group(1), re.I):
+                nm = html_lib.unescape(nm).strip()
+                if nm and nm not in models:
+                    models.append(nm)
+                    updated = True
+    if not models:
+        # 2. Explicit "Porn-stars:" / "Models:" HTML heading block (e.g. fullvideosporn.com)
+        m_blk = re.search(r'(?:Porn-?stars?|Models?)\s*:\s*((?:<a\b[^>]*>[^<]{2,45}</a>\s*,?\s*)+)', page_html, re.S | re.I)
+        if m_blk:
+            for nm in re.findall(r'>([^<]{2,45})</a>', m_blk.group(1)):
+                nm = html_lib.unescape(nm).strip()
+                if nm and len(nm.split()) <= 4 and not re.search(r"\d", nm) and nm not in models:
+                    models.append(nm)
+                    updated = True
+    if not models:
+        # 3. Direct /models/ or /pornstars/ links (e.g. fpo.xxx, 4kporno.xxx, freepornvideos.xxx)
         for m in re.finditer(r'<a[^>]+href=["\'][^"\']*/(?:models?|pornstars?|actors?)/[^"\']+["\'][^>]*>([^<]{2,45})</a>', page_html, re.I):
             nm = html_lib.unescape(m.group(1)).strip()
             if nm and len(nm.split()) <= 4 and not re.search(r"\d", nm) and nm not in models:
+                models.append(nm)
+                updated = True
+                if len(models) >= 6:
+                    break
+    if not models:
+        # 4. WordPress #Model Name tag links (e.g. xxvideoss.org)
+        for m in re.finditer(r'<a[^>]+href=["\'][^"\']*/tag/[^"\']+["\'][^>]*>#([^<]{2,40})</a>', page_html, re.I):
+            nm = html_lib.unescape(m.group(1)).strip()
+            if nm and 1 <= len(nm.split()) <= 3 and not re.search(r"\d", nm) and nm not in models:
                 models.append(nm)
                 updated = True
                 if len(models) >= 6:
