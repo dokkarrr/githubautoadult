@@ -434,6 +434,45 @@ def fetch_page_metadata(url: str, quiet: bool = False) -> dict:
                 meta["models"].append(name)
                 if len(meta["models"]) >= 6:
                     break
+    if meta["duration_sec"] is None and re.search(r"(?:pornhd3x|brazzers3x)\.", fetch_url, re.I):
+        try:
+            import hashlib, random, string
+            from urllib.parse import urljoin
+            import requests as _req
+            m_ep = re.search(r'episode-id=["\']([^"\']+)["\']', html) or re.search(r'id=["\']uuid["\'][^>]+value=["\']([^"\']+)["\']', html)
+            if m_ep:
+                ep_id = m_ep.group(1)
+                seed = (
+                    "n1sqcua67bcq9826avrbi6m49vd7shxkn985mhodk06twz87wwxtp3dqiicks2df"
+                    "yud213k6ygiomq01s94e4tr9v0k887bkyud213k6ygiomq01s94e4tr9v0k887bk"
+                    "qocxzw39esdyfhvtkpzq9n4e7at4kc6k8sxom08bl4dukp16h09oplu7zov4m5f8"
+                )
+                p_u = urlparse(fetch_url)
+                tok = "".join(random.choices(string.ascii_lowercase + string.digits, k=6))
+                dig = hashlib.md5((ep_id + tok + "98126avrbi6m49vd7shxkn985").encode()).hexdigest()
+                sess = _req.Session()
+                sess.cookies.set(seed[13:37] + ep_id + seed[40:64], tok, domain=p_u.netloc)
+                pdata = sess.get(f"{p_u.scheme}://{p_u.netloc}/ajax/get_sources/{ep_id}/{dig}?count=1&mobile=0", headers={"User-Agent": USER_AGENT, "Referer": fetch_url, "X-Requested-With": "XMLHttpRequest"}, timeout=12).json()
+                for item in (pdata.get("playlist") or []) if isinstance(pdata, dict) else []:
+                    if item.get("image") and not meta["image"]:
+                        meta["image"] = str(item["image"]).strip()
+                    for src in item.get("sources") or []:
+                        furl = str(src.get("file") or "")
+                        if ".m3u8" not in furl.lower():
+                            continue
+                        m3u8 = sess.get(furl, headers={"User-Agent": USER_AGENT}, timeout=12).text
+                        if "#EXT-X-STREAM-INF" in m3u8:
+                            subs = [l.strip() for l in m3u8.splitlines() if l.strip() and not l.startswith("#")]
+                            if subs:
+                                m3u8 = sess.get(subs[0] if subs[0].startswith("http") else urljoin(furl, subs[0]), headers={"User-Agent": USER_AGENT}, timeout=12).text
+                        secs = sum(float(x) for x in re.findall(r"#EXTINF:([\d.]+)", m3u8))
+                        if secs > 5:
+                            meta["duration_sec"] = int(round(secs))
+                            break
+                    if meta["duration_sec"] is not None:
+                        break
+        except Exception:
+            pass
     return meta
 
 
