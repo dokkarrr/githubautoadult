@@ -11,12 +11,15 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import gzip
+import hashlib
 import html as html_lib
 import json
+import random
 import re
+import string
 import time
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 import requests
 
 MIN_DATE = ""  # Empty = no date limit (grab all video URLs)
@@ -318,6 +321,54 @@ def _parse_iso_or_clock_duration(raw: str) -> str:
     return ""
 
 
+_PHD3X_SEED = (
+    "n1sqcua67bcq9826avrbi6m49vd7shxkn985mhodk06twz87wwxtp3dqiicks2df"
+    "yud213k6ygiomq01s94e4tr9v0k887bkyud213k6ygiomq01s94e4tr9v0k887bk"
+    "qocxzw39esdyfhvtkpzq9n4e7at4kc6k8sxom08bl4dukp16h09oplu7zov4m5f8"
+)
+_PHD3X_SALT = "98126avrbi6m49vd7shxkn985"
+
+
+def _probe_pornhd3x_duration(url: str, page_html: str) -> tuple[str, str]:
+    """Query pornhd3x /ajax/get_sources and sum HLS #EXTINF segments to get exact duration (and poster)."""
+    m_ep = re.search(r'episode-id=["\']([^"\']+)["\']', page_html) or re.search(r'id=["\']uuid["\'][^>]+value=["\']([^"\']+)["\']', page_html)
+    if not m_ep:
+        return "", ""
+    ep_id = m_ep.group(1)
+    parsed = urlparse(url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    token = "".join(random.choices(string.ascii_lowercase + string.digits, k=6))
+    cookie_name = _PHD3X_SEED[13:37] + ep_id + _PHD3X_SEED[40:64]
+    digest = hashlib.md5((ep_id + token + _PHD3X_SALT).encode()).hexdigest()
+    api_url = f"{origin}/ajax/get_sources/{ep_id}/{digest}?count=1&mobile=0"
+    try:
+        sess = requests.Session()
+        sess.cookies.set(cookie_name, token, domain=parsed.netloc)
+        data = sess.get(api_url, headers={"User-Agent": UA, "Referer": url, "X-Requested-With": "XMLHttpRequest"}, timeout=12).json()
+        if not isinstance(data, dict):
+            return "", ""
+        poster = ""
+        for item in data.get("playlist") or []:
+            if item.get("image") and not poster:
+                poster = str(item["image"]).strip()
+            for src in item.get("sources") or []:
+                furl = str(src.get("file") or "")
+                if ".m3u8" not in furl.lower():
+                    continue
+                m3u8 = sess.get(furl, headers={"User-Agent": UA}, timeout=12).text
+                if "#EXT-X-STREAM-INF" in m3u8:
+                    subs = [l.strip() for l in m3u8.splitlines() if l.strip() and not l.startswith("#")]
+                    if subs:
+                        sub_url = subs[0] if subs[0].startswith("http") else urljoin(furl, subs[0])
+                        m3u8 = sess.get(sub_url, headers={"User-Agent": UA}, timeout=12).text
+                secs = sum(float(x) for x in re.findall(r"#EXTINF:([\d.]+)", m3u8))
+                if secs > 5:
+                    return str(int(round(secs))), poster
+        return "", poster
+    except Exception:
+        return "", ""
+
+
 def _enrich_record_from_page(rec: dict) -> bool:
     """Directly fetch a video page HTML to fill missing title, models, upload_date, duration, and thumbnail."""
     url = str(rec.get("url") or "").strip()
@@ -470,6 +521,14 @@ def _enrich_record_from_page(rec: dict) -> bool:
                 updated = True
                 if len(models) >= 6:
                     break
+    if not rec.get("duration") and re.search(r"(?:pornhd3x|brazzers3x)\.", url, re.I):
+        dur_s, poster_u = _probe_pornhd3x_duration(url, page_html)
+        if dur_s:
+            rec["duration"] = dur_s
+            updated = True
+        if poster_u and not rec.get("thumbnail"):
+            rec["thumbnail"] = poster_u
+            updated = True
     if models:
         rec["models"] = models
     return updated
