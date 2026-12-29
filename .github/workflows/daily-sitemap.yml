@@ -50,6 +50,15 @@ on:
         type: string
         required: false
         default: ""
+      enrich_pages:
+        description: "Directly fetch new video pages to fill missing thumbnail, duration, models, and upload_date"
+        type: boolean
+        default: true
+      enrich_limit:
+        description: "Max new pages to enrich per site (default 500; 0 = unlimited)"
+        type: string
+        required: false
+        default: "500"
 
 permissions:
   contents: write
@@ -68,8 +77,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install requests
-        run: pip install -q requests
+      - name: Install requests & curl_cffi
+        run: pip install -q requests curl_cffi
 
       - name: Fetch sitemaps (daily cron = today only; manual = single/multi/range/all)
         run: |
@@ -87,6 +96,11 @@ jobs:
             if [ -n "${{ inputs.site_range }}" ]; then ARGS+=(--site-range "${{ inputs.site_range }}"); fi
             if [ -n "${{ inputs.include }}" ]; then ARGS+=(--include "${{ inputs.include }}"); fi
             if [ -n "${{ inputs.exclude }}" ]; then ARGS+=(--exclude "${{ inputs.exclude }}"); fi
+            if [ "${{ inputs.enrich_pages }}" = "true" ]; then
+              ARGS+=(--enrich-pages --enrich-limit "${{ inputs.enrich_limit || '500' }}")
+            else
+              ARGS+=(--no-enrich-pages)
+            fi
           fi
           python dailysitemap/fetch_daily_sitemaps.py "${ARGS[@]}"
 
