@@ -294,25 +294,30 @@ def _fetch_project1_metadata(url: str, html: str) -> dict | None:
     return None
 
 
-def fetch_page_metadata(url: str) -> dict:
+def fetch_page_metadata(url: str, quiet: bool = False) -> dict:
     """Try to fetch title, models, upload_date, duration_sec, and image from a scene URL."""
+    import html as html_lib
+
     meta: dict = {"title": "", "subsite": "", "models": [], "upload_date": "", "duration_sec": None, "image": ""}
+    fetch_url = url.replace("https://pornhoarder.tv/", "https://pornhoarder.gd/")
     html = ""
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        req = urllib.request.Request(fetch_url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=12) as resp:
             html = resp.read().decode("utf-8", errors="replace")
     except Exception as exc:
         try:
             from curl_cffi import requests as cf_requests  # type: ignore
-            r = cf_requests.get(url, impersonate="chrome", timeout=15)
+            r = cf_requests.get(fetch_url, impersonate="chrome", timeout=12)
             if r.status_code == 200 and r.text:
                 html = r.text
             else:
-                print(f"[!] Could not fetch page HTML ({exc}; curl_cffi HTTP {r.status_code}) — falling back to URL slug.", flush=True)
+                if not quiet:
+                    print(f"[!] Could not fetch page HTML ({exc}; curl_cffi HTTP {r.status_code}) — falling back to URL slug.", flush=True)
                 return meta
         except Exception:
-            print(f"[!] Could not fetch page HTML ({exc}) — falling back to URL slug.", flush=True)
+            if not quiet:
+                print(f"[!] Could not fetch page HTML ({exc}) — falling back to URL slug.", flush=True)
             return meta
 
     p1 = _fetch_project1_metadata(url, html)
@@ -357,14 +362,29 @@ def fetch_page_metadata(url: str) -> dict:
         m = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)', html, re.I)
         if m:
             meta["title"] = m.group(1).strip()
+    if meta["title"]:
+        meta["title"] = html_lib.unescape(meta["title"]).strip()
     if not meta["image"]:
         m = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', html, re.I)
         if m:
-            meta["image"] = m.group(1).strip()
+            meta["image"] = html_lib.unescape(m.group(1).strip())
     if meta["duration_sec"] is None:
-        m = re.search(r'title="video duration is ([^"]+)"', html, re.I)
-        if m:
-            meta["duration_sec"] = parse_duration_seconds(m.group(1))
+        for pat in (
+            r'title="video duration is ([^"]+)"',
+            r'<meta[^>]+(?:property|name)=["\'](?:video:duration|duration)["\'][^>]+content=["\']([^"\']+)',
+        ):
+            m = re.search(pat, html, re.I)
+            if m:
+                meta["duration_sec"] = parse_iso_duration(m.group(1)) or parse_duration_seconds(m.group(1))
+                if meta["duration_sec"] is not None:
+                    break
+    if not meta["models"]:
+        for m in re.finditer(r'<a[^>]+href=["\'][^"\']*/(?:models?|pornstars?|actors?)/[^"\']+["\'][^>]*>([^<]{2,45})</a>', html, re.I):
+            name = html_lib.unescape(m.group(1)).strip()
+            if name and len(name.split()) <= 4 and not re.search(r"\d", name) and name not in meta["models"]:
+                meta["models"].append(name)
+                if len(meta["models"]) >= 6:
+                    break
     return meta
 
 
@@ -516,6 +536,13 @@ def extract_query_from_url(url: str, fetch_page: bool = True) -> QueryInput:
             page_meta = lookup_naughtyamerica_db(url, scene_id)
         if page_meta is None:
             page_meta = fetch_page_metadata(url)
+        else:
+            # Fill any missing fields (e.g. duration or upload_date) directly from the live page/API
+            if not page_meta.get("models") or not page_meta.get("upload_date") or page_meta.get("duration_sec") is None or not page_meta.get("image"):
+                live_meta = fetch_page_metadata(url, quiet=True)
+                for k, v in live_meta.items():
+                    if v and not page_meta.get(k):
+                        page_meta[k] = v
         if page_meta.get("title"):
             q.title = page_meta["title"]
         if page_meta.get("subsite"):
@@ -681,9 +708,11 @@ def score_metadata(
 ) -> tuple[float, dict[str, float]]:
     title = rec.get("title", "")
     url = rec.get("url", "")
-    haystack = normalize_text(f"{title} {url}")
-    haystack_compact = compact_text(f"{title} {url}")
-    cand_tokens = tokenize(f"{title} {url}")
+    rec_models = rec.get("models") or []
+    models_text = " ".join(str(m) for m in rec_models) if isinstance(rec_models, list) else str(rec_models)
+    haystack = normalize_text(f"{title} {models_text} {url}")
+    haystack_compact = compact_text(f"{title} {models_text} {url}")
+    cand_tokens = tokenize(f"{title} {models_text} {url}")
 
     # 1. Models (up to 35 pts; primary performer carries high weight since tube sites often omit male stars)
     matched_models = [
@@ -854,15 +883,33 @@ def search_pipeline(
 
     shortlist = sorted(dedup_map.values(), key=lambda x: x["score"], reverse=True)[: max(top_k, 20)]
 
-    # Stage 3: Concurrent thumbnail visual matching
-    if query.image_path and shortlist and fetch_thumbs:
-        q_sig = compute_image_signature(query.image_path)
+    # Stage 3: Concurrent direct-page metadata enrichment (title, models, upload_date, duration, thumbnail) + visual matching
+    if shortlist and fetch_thumbs:
+        q_sig = compute_image_signature(query.image_path) if query.image_path else None
 
-        def enrich_thumb(item: dict) -> None:
+        def enrich_candidate(item: dict) -> None:
             rec = item["record"]
-            thumb = rec.get("thumbnail", "") or rec.get("thumbnail_url", "")
-            if not thumb and rec.get("url"):
-                thumb = fetch_og_image(rec["url"])
+            thumb = rec.get("thumbnail", "") or rec.get("thumbnail_url", "") or rec.get("image", "")
+            need_page = bool(rec.get("url")) and (not thumb or not rec.get("duration") or not rec.get("models"))
+            if need_page:
+                live = fetch_page_metadata(rec["url"], quiet=True)
+                if live.get("image") and not thumb:
+                    thumb = live["image"]
+                    rec["thumbnail"] = thumb
+                if live.get("duration_sec") and not rec.get("duration"):
+                    rec["duration"] = str(live["duration_sec"])
+                if live.get("models") and not rec.get("models"):
+                    rec["models"] = live["models"]
+                if live.get("upload_date") and not rec.get("upload_date"):
+                    rec["upload_date"] = live["upload_date"]
+                if live.get("title") and len(live["title"]) > len(rec.get("title", "")):
+                    rec["title"] = live["title"]
+                # Re-score with enriched direct-page duration/models/date/title
+                new_score, new_bd = score_metadata(rec, query, title_tokens, slug_tokens, q_date)
+                if new_score > 0:
+                    item["score"] = new_score
+                    item["breakdown"] = new_bd
+
             item["thumbnail"] = thumb
             if q_sig is not None and thumb:
                 sim = compare_image_signatures(q_sig, compute_image_signature(thumb))
@@ -872,7 +919,7 @@ def search_pipeline(
                 item["score"] = round(item["score"] + img_pts, 2)
 
         with ThreadPoolExecutor(max_workers=8) as pool:
-            list(pool.map(enrich_thumb, shortlist))
+            list(pool.map(enrich_candidate, shortlist))
 
     # Stage 4: Video frame analysis on top candidates
     if query.video_path and shortlist:
