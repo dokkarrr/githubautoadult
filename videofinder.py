@@ -113,7 +113,7 @@ def parse_duration_seconds(s: str) -> int | None:
     m_min = re.match(r"^(\d+(?:\.\d+)?)\s*(?:min|mins|minutes?)$", raw, re.I)
     if m_min:
         return int(float(m_min.group(1)) * 60)
-    m_ms = re.match(r"^(?:(\d+)h:?)?(\d+)m:?(\d+)s$", raw, re.I)
+    m_ms = re.match(r"^(?:(\d+)\s*h:?\s*)?(\d+)\s*(?:m|min):?\s*(\d+)\s*(?:s|sec)$", raw, re.I)
     if m_ms:
         return int(m_ms.group(1) or 0) * 3600 + int(m_ms.group(2)) * 60 + int(m_ms.group(3))
     if raw.isdigit():
@@ -382,17 +382,30 @@ def fetch_page_metadata(url: str, quiet: bool = False) -> dict:
                 if dt:
                     meta["upload_date"] = f"{dt.day} {dt.strftime('%b').lower()} {dt.year}"
                     break
+        if not meta["upload_date"] and meta["title"]:
+            m_dmy = re.search(r"(?<!\d)(\d{1,2})\.(\d{1,2})\.(20\d{2})(?!\d)", meta["title"])
+            if m_dmy:
+                dt = parse_date(f"{m_dmy.group(3)}-{int(m_dmy.group(2)):02d}-{int(m_dmy.group(1)):02d}")
+                if dt:
+                    meta["upload_date"] = f"{dt.day} {dt.strftime('%b').lower()} {dt.year}"
     if meta["duration_sec"] is None:
         for pat in (
             r'title="video duration is ([^"]+)"',
             r'<meta[^>]+(?:property|name)=["\'](?:og:video:duration|video:duration|duration)["\'][^>]+content=["\']([^"\']+)',
-            r'Duration:\s*(?:<[^>]+>\s*)*(\d+m:\d+s|\d+:\d+(?::\d+)?)',
+            r'Duration:\s*(?:<[^>]+>\s*)*(\d+\s*min\s*\d+\s*sec|\d+m:\d+s|\d+:\d+(?::\d+)?)',
         ):
             m = re.search(pat, html, re.I)
             if m:
                 meta["duration_sec"] = parse_iso_duration(m.group(1)) or parse_duration_seconds(m.group(1))
                 if meta["duration_sec"] is not None:
                     break
+    if not meta["models"]:
+        m_star = re.search(r'Starring:\s*([^.<"]{2,120})', html, re.I)
+        if m_star:
+            for nm in m_star.group(1).split(","):
+                nm = html_lib.unescape(nm).strip()
+                if nm and len(nm.split()) <= 4 and not re.search(r"\d", nm) and nm not in meta["models"]:
+                    meta["models"].append(nm)
     if not meta["models"]:
         m_act = re.search(r'["\']actors?["\']\s*:\s*\[([^\]]+)\]', html, re.S | re.I)
         if m_act:
