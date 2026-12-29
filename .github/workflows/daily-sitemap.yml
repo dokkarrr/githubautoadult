@@ -3,8 +3,15 @@ name: Daily Sitemap Collector
 on:
   workflow_dispatch:
     inputs:
+      run_mode:
+        description: "latest_all_sites (all 11 sites, latest videos + 5-field enrichment) OR full_single_site (first-to-last page for ONE selected site)"
+        type: choice
+        default: latest_all_sites
+        options:
+          - latest_all_sites
+          - full_single_site
       site_select:
-        description: "Pick 'all' or a single site (manual run only)"
+        description: "Pick 'all' (for latest_all_sites) or a SINGLE site (required for full_single_site)"
         type: choice
         default: all
         options:
@@ -66,7 +73,7 @@ permissions:
 jobs:
   collect-sitemaps:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 350
 
     steps:
       - name: Checkout repository
@@ -80,28 +87,59 @@ jobs:
       - name: Install requests & curl_cffi
         run: pip install -q requests curl_cffi
 
-      - name: Fetch sitemaps (daily cron = today only; manual = single/multi/range/all)
+      - name: Fetch sitemaps (latest_all_sites = all 11 sites; full_single_site = first-to-last page for 1 site)
         run: |
           ARGS=()
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            ARGS+=(--today-only)
-          else
-            if [ -n "${{ inputs.min_date }}" ]; then ARGS+=(--min-date "${{ inputs.min_date }}"); fi
+          MODE="${{ inputs.run_mode || 'latest_all_sites' }}"
+          SITE_SEL="${{ inputs.site_select || 'all' }}"
+          SITES_IN="${{ inputs.sites }}"
+          MIN_DATE="${{ inputs.min_date }}"
+
+          if [ "$MODE" = "full_single_site" ]; then
+            if [ -n "$SITES_IN" ]; then
+              if [[ "$SITES_IN" == *","* ]]; then
+                echo "Error: full_single_site mode only allows ONE site at a time." >&2
+                exit 1
+              fi
+              ARGS+=(--sites "$SITES_IN")
+            elif [ "$SITE_SEL" != "all" ]; then
+              ARGS+=(--sites "$SITE_SEL")
+            else
+              echo "Error: Pick a SINGLE site in 'site_select' when using full_single_site mode." >&2
+              exit 1
+            fi
+            if [ -n "$MIN_DATE" ]; then ARGS+=(--min-date "$MIN_DATE"); fi
             if [ -n "${{ inputs.max_date }}" ]; then ARGS+=(--max-date "${{ inputs.max_date }}"); fi
-            if [ -n "${{ inputs.sites }}" ]; then
-              ARGS+=(--sites "${{ inputs.sites }}")
-            elif [ -n "${{ inputs.site_select }}" ] && [ "${{ inputs.site_select }}" != "all" ]; then
-              ARGS+=(--sites "${{ inputs.site_select }}")
+            if [ "${{ inputs.enrich_pages }}" = "true" ]; then
+              LIMIT_VAL="${{ inputs.enrich_limit }}"
+              if [ -z "$LIMIT_VAL" ] || [ "$LIMIT_VAL" = "500" ]; then LIMIT_VAL="0"; fi
+              ARGS+=(--enrich-pages --enrich-limit "$LIMIT_VAL")
+            else
+              ARGS+=(--no-enrich-pages)
+            fi
+          else
+            # latest_all_sites: runs across ALL 11 sites for latest videos (defaults to last 3 days if min_date is empty)
+            if [ -z "$MIN_DATE" ]; then
+              MIN_DATE=$(python -c "from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) - timedelta(days=3)).strftime('%Y-%m-%d'))")
+            fi
+            ARGS+=(--min-date "$MIN_DATE")
+            if [ -n "${{ inputs.max_date }}" ]; then ARGS+=(--max-date "${{ inputs.max_date }}"); fi
+            if [ -n "$SITES_IN" ]; then
+              ARGS+=(--sites "$SITES_IN")
+            elif [ "$SITE_SEL" != "all" ]; then
+              ARGS+=(--sites "$SITE_SEL")
             fi
             if [ -n "${{ inputs.site_range }}" ]; then ARGS+=(--site-range "${{ inputs.site_range }}"); fi
-            if [ -n "${{ inputs.include }}" ]; then ARGS+=(--include "${{ inputs.include }}"); fi
-            if [ -n "${{ inputs.exclude }}" ]; then ARGS+=(--exclude "${{ inputs.exclude }}"); fi
             if [ "${{ inputs.enrich_pages }}" = "true" ]; then
               ARGS+=(--enrich-pages --enrich-limit "${{ inputs.enrich_limit || '500' }}")
             else
               ARGS+=(--no-enrich-pages)
             fi
           fi
+
+          if [ -n "${{ inputs.include }}" ]; then ARGS+=(--include "${{ inputs.include }}"); fi
+          if [ -n "${{ inputs.exclude }}" ]; then ARGS+=(--exclude "${{ inputs.exclude }}"); fi
+          echo "Running: python dailysitemap/fetch_daily_sitemaps.py ${ARGS[*]}"
           python dailysitemap/fetch_daily_sitemaps.py "${ARGS[@]}"
 
       - name: Commit and push updated dailysitemap/*.json
