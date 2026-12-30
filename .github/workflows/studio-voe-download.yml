@@ -120,6 +120,7 @@ jobs:
         run: |
           python - <<'PY'
           import json, os, subprocess, sys, urllib.request
+          from datetime import datetime, timezone
           from pathlib import Path
 
           ALL_STUDIOS = [
@@ -161,13 +162,26 @@ jobs:
           max_urls = int(max_urls_raw) if max_urls_raw.isdigit() else 30
 
           done_file = Path("alreadydownloaduploadedurls.txt")
-          done_urls = set()
-          if done_file.exists():
-              done_urls = {
+          def read_done() -> set[str]:
+              if not done_file.exists():
+                  return set()
+              return {
                   l.strip()
                   for l in done_file.read_text(encoding="utf-8", errors="ignore").splitlines()
-                  if l.strip()
+                  if l.strip() and not l.strip().startswith("#")
               }
+
+          done_urls = read_done()
+
+          report_data_file = Path("voe_report_data.json")
+          report_by_url = {}
+          if report_data_file.exists():
+              try:
+                  for entry in json.loads(report_data_file.read_text(encoding="utf-8", errors="replace")):
+                      if isinstance(entry, dict) and entry.get("url"):
+                          report_by_url[entry["url"]] = entry
+              except Exception:
+                  pass
 
           def parse_adultinfo_json(raw_text: str) -> list[dict]:
               items = []
@@ -209,11 +223,7 @@ jobs:
                   return items
               data = json.loads(raw_text)
               raw = data.get("items") if isinstance(data, dict) else (data if isinstance(data, list) else [])
-              out = []
-              for it in raw or []:
-                  if isinstance(it, dict) and it.get("url"):
-                      out.append(it)
-              return out
+              return [it for it in (raw or []) if isinstance(it, dict) and it.get("url")]
 
           def fetch_studio_items(studio: str) -> list[dict]:
               raw_url = f"https://raw.githubusercontent.com/dokkarrr/adultinfo/main/{studio}.json"
@@ -270,7 +280,8 @@ jobs:
                   "--url", url,
               ]
               raw_models = it.get("models") or ""
-              models = ", ".join(str(m).strip() for m in raw_models if str(m).strip()) if isinstance(raw_models, list) else str(raw_models).strip()
+              models_list = [str(m).strip() for m in raw_models if str(m).strip()] if isinstance(raw_models, list) else [m.strip() for m in str(raw_models).split(",") if m.strip()]
+              models = ", ".join(models_list)
               title = str(it.get("title") or "").strip()
               rel_date = str(it.get("date") or it.get("release_date") or it.get("upload_date") or "").strip()
               dur_str = str(it.get("duration") or it.get("video_length") or "").strip()
@@ -293,22 +304,41 @@ jobs:
 
               print(f"[{idx}/{len(queue)}] [{st}] {title or url}", flush=True)
               rc = subprocess.call(cmd)
+              now_done = read_done()
+              is_matched = url in now_done
+              report_by_url[url] = {
+                  "url": url,
+                  "studio": st,
+                  "title": title,
+                  "models": models_list,
+                  "date": rel_date,
+                  "duration": dur_str,
+                  "image": poster,
+                  "status": "matched" if is_matched else "unmatched",
+                  "reason": "Downloaded & uploaded to VOE" if is_matched else f"Unmatched or upload failed (exit {rc})",
+                  "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              }
+              report_data_file.write_text(json.dumps(list(report_by_url.values()), indent=2, ensure_ascii=False), encoding="utf-8")
               if rc != 0:
                   print(f"  [warn] videofinder.py exited {rc} for {url}", flush=True)
           PY
 
-      - name: Save tracking files (alreadydownloaduploadedurls.txt & errors_facing_urls.txt) back to repo
+      - name: Generate static GitHub Pages report.html (docs/index.html & docs/report.html)
+        if: always()
+        run: python generate_report.py
+
+      - name: Save tracking files & GitHub Pages report back to repo
         if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for f in alreadydownloaduploadedurls.txt errors_facing_urls.txt video_finder_results*.html; do
+          for f in alreadydownloaduploadedurls.txt errors_facing_urls.txt voe_report_data.json report.html docs/index.html docs/report.html video_finder_results*.html; do
             if [ -f "$f" ]; then
               git add -f "$f"
             fi
           done
           if ! git diff --cached --quiet; then
-            git commit -m "Update URL tracking files from studio VOE uploader [skip ci]"
+            git commit -m "Update VOE tracking & GitHub Pages report.html [skip ci]"
             git pull --rebase origin main || true
             git push origin HEAD:main || true
           fi
@@ -319,6 +349,7 @@ jobs:
         with:
           name: studio-voe-report-${{ github.run_number }}
           path: |
+            report.html
             video_finder_results*.html
           if-no-files-found: ignore
           retention-days: 3
