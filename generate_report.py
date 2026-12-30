@@ -121,6 +121,14 @@ def normalize_run_item(raw: dict) -> dict:
             "models": rec.get("models") or [],
             "thumbnail": str(m.get("thumbnail") or rec.get("thumbnail") or ""),
             "selected": is_selected,
+            "pts": {
+                "date": round(float(bd.get("date") or 0.0), 1),
+                "models": round(float(bd.get("models") or 0.0), 1),
+                "duration": round(float(bd.get("duration") or 0.0), 1),
+                "title": round(float(bd.get("title") or 0.0), 1),
+                "thumbnail": round(float(bd.get("image") or 0.0), 1),
+                "subsite": round(float(bd.get("subsite") or 0.0), 1),
+            },
             "cats": {
                 "date": p_date,
                 "models": p_models,
@@ -403,19 +411,20 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
     function pctCls(p) { return p >= 75 ? "hi" : p >= 40 ? "mid" : "lo"; }
 
-    function miniBar(p) {
+    function miniBar(p, pts, maxPts) {
       const c = pctCls(p);
-      return `<div class="mini-pct pct-${c}">${p}%</div><div class="mini-bar"><div class="bar-in bar-${c}" style="width:${p}%"></div></div>`;
+      return `<div class="mini-pct pct-${c}">${pts.toFixed(1)} <span style="color:var(--muted);font-weight:500">/ ${maxPts.toFixed(1)}</span></div><div class="mini-bar"><div class="bar-in bar-${c}" style="width:${p}%"></div></div>`;
     }
 
-    function catCard(label, p, inputVal, matchVal, thumbHtml) {
+    function catCard(label, p, pts, maxPts, inputVal, matchVal, thumbHtml) {
       const c = pctCls(p);
       return `
         <div class="cat-box">
           <div class="cat-head">
             <span class="cat-name">${label}</span>
-            <span class="cat-pct pct-${c}">${p}%</span>
+            <span class="cat-pct pct-${c}">${pts.toFixed(1)} <small style="font-size:0.74rem;color:var(--muted);font-weight:600">out of ${maxPts.toFixed(1)}</small></span>
           </div>
+          <div style="font-size:0.72rem;color:var(--muted);margin-top:-2px">${p}% match</div>
           <div class="bar"><div class="bar-in bar-${c}" style="width:${p}%"></div></div>
           ${thumbHtml || `
             <div class="cat-val" title="${esc(inputVal)}"><small>In:</small> ${esc(inputVal || "—")}</div>
@@ -429,6 +438,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const cls = isMatch ? "matched" : "unmatched";
       const best = it.best_match;
       const cats = best ? best.cats : { date: 0, models: 0, duration: 0, title: 0, thumbnail: 0, overall: 0 };
+      const pts = (best && best.pts) ? best.pts : { date: 0, models: 0, duration: 0, title: 0, thumbnail: 0, subsite: 0 };
       const thumbPair = `
         <div class="thumb-pair">
           ${it.image ? `<img src="${esc(it.image)}" title="Input Thumbnail" onerror="this.style.display='none'" />` : ""}
@@ -436,7 +446,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           ${best && best.thumbnail ? `<img src="${esc(best.thumbnail)}" title="Matched Thumbnail" onerror="this.style.display='none'" />` : `<span style="color:var(--muted);font-size:0.75rem">—</span>`}
         </div>`;
 
-      const rows = (it.candidates || []).map(c => `
+      const rows = (it.candidates || []).map(c => {
+        const cp = c.pts || { date: 0, models: 0, duration: 0, title: 0, thumbnail: 0, subsite: 0 };
+        return `
         <tr class="${c.selected ? "best-row" : ""}">
           <td><strong>#${c.rank}</strong></td>
           <td class="site-cell">
@@ -446,16 +458,17 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             </div>
             <div class="row-title"><a href="${esc(c.url)}" target="_blank" rel="noopener" title="${esc(c.title)}">${esc(c.title || c.url)}</a></div>
           </td>
-          <td class="mini-cell">${miniBar(c.cats.date)}</td>
-          <td class="mini-cell">${miniBar(c.cats.models)}</td>
-          <td class="mini-cell">${miniBar(c.cats.duration)}</td>
-          <td class="mini-cell">${miniBar(c.cats.title)}</td>
-          <td class="mini-cell">${miniBar(c.cats.thumbnail)}</td>
+          <td class="mini-cell">${miniBar(c.cats.date, cp.date, 30.0)}</td>
+          <td class="mini-cell">${miniBar(c.cats.models, cp.models, 35.0)}</td>
+          <td class="mini-cell">${miniBar(c.cats.duration, cp.duration, 30.0)}</td>
+          <td class="mini-cell">${miniBar(c.cats.title, cp.title, 30.0)}</td>
+          <td class="mini-cell">${miniBar(c.cats.thumbnail, cp.thumbnail, 25.0)}</td>
           <td>
-            <div style="font-weight:800;margin-bottom:3px">${c.cats.overall}% <span style="color:var(--muted);font-weight:500">(${c.score})</span></div>
+            <div style="font-weight:800;margin-bottom:3px">${c.score} <span style="color:var(--muted);font-weight:500">(${c.cats.overall}%)</span></div>
             <span class="conf conf-${esc(c.confidence)}">${esc(c.confidence)}</span>
           </td>
-        </tr>`).join("");
+        </tr>`;
+      }).join("");
 
       return `
         <article class="scene ${cls}">
@@ -467,7 +480,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               <div class="badges">
                 <span class="st-badge ${cls}">${isMatch ? "Matched &bull; Uploaded to VOE" : "Unmatched / Failed"}</span>
                 <span class="studio-tag">${esc(it.studio)}</span>
-                ${it.best_json ? `<span class="json-best-pill">Best .json: ${esc(it.best_json)} (${cats.overall}%)</span>` : ""}
+                ${it.best_json ? `<span class="json-best-pill">Best .json: ${esc(it.best_json)} (${best ? best.score : 0} pts &bull; ${cats.overall}%)</span>` : ""}
               </div>
               <div class="scene-title">${esc(it.title)}</div>
               <div class="input-url">Input URL: <a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(it.url)}</a></div>
@@ -482,15 +495,15 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
           <div class="cats-section">
             <div class="sec-title">
-              <span>5-Category Match Probability &mdash; Best Match (${esc(it.best_json || "None")})</span>
-              <span>Overall 5-Category Average: <strong style="color:#fff">${cats.overall}%</strong>${best ? ` &bull; Score ${best.score} (${best.confidence})` : ""}</span>
+              <span>5-Category Score Card &mdash; Best Match (${esc(it.best_json || "None")})</span>
+              <span>Total Score: <strong style="color:#fff">${best ? best.score : 0}</strong>${pts.subsite ? ` (incl. Subsite/Studio ${pts.subsite.toFixed(1)} out of 17.0)` : ""} &bull; <strong style="color:#6ee7b7">${cats.overall}%</strong></span>
             </div>
             <div class="cats-grid">
-              ${catCard("1. Upload Date", cats.date, it.date, best ? best.upload_date : "")}
-              ${catCard("2. Models", cats.models, (it.models || []).join(", "), best ? (best.models || []).join(", ") : "")}
-              ${catCard("3. Duration", cats.duration, it.duration, best ? best.duration : "")}
-              ${catCard("4. Title", cats.title, it.title, best ? best.title : "")}
-              ${catCard("5. Thumbnail", cats.thumbnail, "", "", thumbPair)}
+              ${catCard("1. Upload Date", cats.date, pts.date, 30.0, it.date, best ? best.upload_date : "")}
+              ${catCard("2. Models", cats.models, pts.models, 35.0, (it.models || []).join(", "), best ? (best.models || []).join(", ") : "")}
+              ${catCard("3. Duration", cats.duration, pts.duration, 30.0, it.duration, best ? best.duration : "")}
+              ${catCard("4. Title", cats.title, pts.title, 30.0, it.title, best ? best.title : "")}
+              ${catCard("5. Thumbnail", cats.thumbnail, pts.thumbnail, 25.0, "", "", thumbPair)}
             </div>
           </div>
 
