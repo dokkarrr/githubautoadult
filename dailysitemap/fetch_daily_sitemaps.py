@@ -649,14 +649,49 @@ def detect_models_in_title(title: str, ngram_index: dict[tuple[str, ...], str]) 
     ]
 
 
+def _reassemble_npz_parts(target_npz: Path) -> Path | None:
+    """Reassemble pornstars_db_embeddings.npz.part1..N into target_npz if parts exist."""
+    parts = sorted(
+        target_npz.parent.glob(f"{target_npz.name}.part*"),
+        key=lambda p: int(re.search(r"(\d+)$", p.name).group(1)) if re.search(r"(\d+)$", p.name) else 0,
+    )
+    if not parts:
+        return None
+    print(f"[npz-face] Reassembling {len(parts)} parts into {target_npz} ...", flush=True)
+    tmp = target_npz.with_suffix(".npz.tmp")
+    try:
+        with tmp.open("wb") as out_fh:
+            for p in parts:
+                with p.open("rb") as in_fh:
+                    while True:
+                        chunk = in_fh.read(8 * 1024 * 1024)
+                        if not chunk:
+                            break
+                        out_fh.write(chunk)
+        tmp.replace(target_npz)
+        print(f"[npz-face] Reassembled {target_npz} ({target_npz.stat().st_size / (1024 * 1024):.2f} MB)", flush=True)
+        return target_npz
+    except Exception as exc:
+        print(f"[!] [npz-face] Failed to reassemble {target_npz}: {exc}", flush=True)
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        return None
+
+
 def _resolve_npz_path(explicit: str = "") -> Path | None:
     if explicit:
         p = Path(explicit)
-        return p if p.is_file() else None
+        if p.is_file():
+            return p
+        return _reassemble_npz_parts(p)
     for cand in DEFAULT_NPZ_SEARCH_PATHS:
         if cand.is_file():
             return cand
-    return None
+    # Fallback: reassemble split parts in OUT_DIR (e.g. on GitHub Actions)
+    return _reassemble_npz_parts(OUT_DIR / "pornstars_db_embeddings.npz")
 
 
 def _get_npz_matcher(npz_path: Path):
