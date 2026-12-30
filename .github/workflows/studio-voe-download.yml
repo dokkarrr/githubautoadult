@@ -386,3 +386,21 @@ jobs:
             video_finder_results*.html
           if-no-files-found: ignore
           retention-days: 3
+
+      - name: Print Live GitHub Pages Report URL
+        if: always()
+        run: |
+          echo "=================================================================="
+          echo "LIVE REPORT WEBPAGE (GitHub Pages):"
+          echo "  https://dokkarrr.github.io/githubautoadult/report.html"
+          echo "  https://dokkarrr.github.io/githubautoadult/"
+          echo "=================================================================="
+          {
+            echo "## Live VOE Match Report Webpage"
+            echo ""
+            echo "- **Report Page:** https://dokkarrr.github.io/githubautoadult/report.html"
+            echo "- **Dashboard Home:** https://dokkarrr.github.io/githubautoadult/"
+            if [ -f current_run_report.json ]; then
+              python -c "import json; d=json.load(open('current_run_report.json', encoding='utf-8')); m=sum(1 for x in d if x.get('matched')); print(f'- **This Run:** {len(d)} URL(s) processed — **{m} matched & uploaded to VOE**, **{len(d)-m} unmatched**')"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

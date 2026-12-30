@@ -1146,10 +1146,18 @@ def build_ydl_opts(
         "test": test,
     }
     if not test and shutil.which("aria2c"):
-        c = str(max(1, min(connections, 16)))
+        c = str(max(1, min(connections, 4)))
         opts["external_downloader"] = {"default": "aria2c", "m3u8": "native", "m3u8_native": "native"}
         opts["external_downloader_args"] = {
-            "aria2c": ["-x", c, "-s", c, "-k", "1M", "--file-allocation=none"]
+            "aria2c": [
+                "-x", c, "-s", c, "-k", "2M",
+                "--file-allocation=none",
+                "--max-tries=8",
+                "--retry-wait=3",
+                "--max-file-not-found=3",
+                "--timeout=30",
+                "--connect-timeout=20",
+            ]
         }
     if list_formats:
         opts["listformats"] = True
@@ -1453,7 +1461,51 @@ def _universal_fallback_extract(ydl: yt_dlp.YoutubeDL, url: str) -> dict | None:
     return None
 
 
+_STRICT_CONCURRENCY_HOSTS = (
+    "watchporn.to", "zload.cc", "fpo.xxx", "4kporno.xxx", "freepornvideos.xxx",
+    "porntrex.com", "xozilla.com", "xmegadrive.com", "fullvideosporn.com",
+)
+
+
 def _run_yt_dlp(url: str, opts: dict, list_formats: bool = False, connections: int = 8) -> str | None:
+    run_opts = dict(opts)
+    url_low = (url or "").lower()
+    # KVS / zload.cc CDNs return HTTP 503 (aria2c errorCode=29) when hit with >2 parallel connections
+    if run_opts.get("external_downloader") and (
+        "/get_file/" in url_low or any(h in url_low for h in _STRICT_CONCURRENCY_HOSTS)
+    ):
+        run_opts["external_downloader_args"] = {
+            "aria2c": [
+                "-x", "2", "-s", "2", "-k", "2M",
+                "--file-allocation=none",
+                "--max-tries=10",
+                "--retry-wait=4",
+                "--max-file-not-found=3",
+                "--timeout=30",
+                "--connect-timeout=20",
+            ]
+        }
+    try:
+        return _run_yt_dlp_once(url, run_opts, list_formats=list_formats, connections=connections)
+    except yt_dlp.utils.DownloadError as exc:
+        msg = str(exc).lower()
+        # Automatic fallback: if aria2c hits HTTP 503 / errorCode=29 / 429 / exit error, retry natively with 1 connection
+        if run_opts.get("external_downloader") and not list_formats and (
+            "aria2c" in msg or "503" in msg or "errorcode=29" in msg or "exited with code" in msg or "429" in msg
+        ):
+            print(f"[!] aria2c failed ({exc}); retrying with native single-connection yt-dlp downloader...", flush=True)
+            native_opts = dict(run_opts)
+            native_opts.pop("external_downloader", None)
+            native_opts.pop("external_downloader_args", None)
+            native_opts["retries"] = 10
+            native_opts["fragment_retries"] = 10
+            native_opts["concurrent_fragment_downloads"] = 1
+            time.sleep(2)
+            return _run_yt_dlp_once(url, native_opts, list_formats=False, connections=1)
+        raise
+
+
+def _run_yt_dlp_once(url: str, opts: dict, list_formats: bool = False, connections: int = 8) -> str | None:
     with create_ydl(opts) as ydl:
         try:
             if list_formats:
