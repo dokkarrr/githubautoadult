@@ -66,6 +66,15 @@ on:
         type: string
         required: false
         default: "500"
+      npz_face:
+        description: "Enable Tier-3 .npz thumbnail face matching when direct extraction and model.json find no models"
+        type: boolean
+        default: true
+      npz_limit:
+        description: "Max unmatched thumbnails to face-match per site (default 500; 0 = unlimited)"
+        type: string
+        required: false
+        default: "500"
 
 permissions:
   contents: write
@@ -84,8 +93,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install requests & curl_cffi
-        run: pip install -q requests curl_cffi
+      - name: Install dependencies (scraper + 3-tier model/face matching)
+        run: pip install -q requests curl_cffi numpy opencv-python-headless onnxruntime pillow
 
       - name: Fetch sitemaps (latest_all_sites = all 11 sites; full_single_site = first-to-last page for 1 site)
         run: |
@@ -135,6 +144,12 @@ jobs:
             else
               ARGS+=(--no-enrich-pages)
             fi
+          fi
+
+          if [ "${{ inputs.npz_face }}" = "false" ]; then
+            ARGS+=(--no-npz-face)
+          else
+            ARGS+=(--npz-face --npz-limit "${{ inputs.npz_limit || '500' }}")
           fi
 
           if [ -n "${{ inputs.include }}" ]; then ARGS+=(--include "${{ inputs.include }}"); fi

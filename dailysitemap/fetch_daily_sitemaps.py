@@ -771,7 +771,8 @@ def _run_model_fallbacks(
                 for n, rec in enumerate(targets, 1):
                     thumb = str(rec.get("thumbnail") or rec.get("thumbnail_url") or "")
                     try:
-                        hits = matcher.match_image(thumb, min_sim=thresh, top_k=npz_top_k)
+                        with _NPZ_LOCK:
+                            hits = matcher.match_image(thumb, min_sim=thresh, top_k=npz_top_k)
                     except Exception as exc:
                         rec["model_match_source"] = "npz_face_failed"
                         rec["face_match_error"] = str(exc)
