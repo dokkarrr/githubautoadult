@@ -649,6 +649,36 @@ def detect_models_in_title(title: str, ngram_index: dict[tuple[str, ...], str]) 
     ]
 
 
+DEFAULT_NPZ_RELEASE_URL = (
+    "https://github.com/dokkarrr/githubautoadult/releases/download/"
+    "embeddings-v1/pornstars_db_embeddings.npz"
+)
+
+
+def _download_npz_release(target_npz: Path, url: str = DEFAULT_NPZ_RELEASE_URL) -> Path | None:
+    """Download single-file pornstars_db_embeddings.npz from GitHub Releases if not present locally."""
+    tmp = target_npz.with_suffix(".npz.tmp")
+    print(f"[npz-face] Downloading {target_npz.name} from {url} ...", flush=True)
+    try:
+        with requests.get(url, headers={"User-Agent": UA}, stream=True, timeout=300, allow_redirects=True) as r:
+            r.raise_for_status()
+            with tmp.open("wb") as out_fh:
+                for chunk in r.iter_content(chunk_size=8 * 1024 * 1024):
+                    if chunk:
+                        out_fh.write(chunk)
+        tmp.replace(target_npz)
+        print(f"[npz-face] Downloaded {target_npz} ({target_npz.stat().st_size / (1024 * 1024):.2f} MiB)", flush=True)
+        return target_npz
+    except Exception as exc:
+        print(f"[!] [npz-face] Failed to download {url}: {exc}", flush=True)
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        return None
+
+
 def _reassemble_npz_parts(target_npz: Path) -> Path | None:
     """Reassemble pornstars_db_embeddings.npz.part1..N into target_npz if parts exist."""
     parts = sorted(
@@ -686,12 +716,12 @@ def _resolve_npz_path(explicit: str = "") -> Path | None:
         p = Path(explicit)
         if p.is_file():
             return p
-        return _reassemble_npz_parts(p)
+        return _reassemble_npz_parts(p) or _download_npz_release(p)
     for cand in DEFAULT_NPZ_SEARCH_PATHS:
         if cand.is_file():
             return cand
-    # Fallback: reassemble split parts in OUT_DIR (e.g. on GitHub Actions)
-    return _reassemble_npz_parts(OUT_DIR / "pornstars_db_embeddings.npz")
+    target = OUT_DIR / "pornstars_db_embeddings.npz"
+    return _reassemble_npz_parts(target) or _download_npz_release(target)
 
 
 def _get_npz_matcher(npz_path: Path):
