@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import gzip
 import hashlib
@@ -17,9 +17,11 @@ import json
 import random
 import re
 import string
+import sys
+import threading
 import time
 from pathlib import Path
-from urllib.parse import unquote, urljoin, urlparse
+from urllib.parse import parse_qs, unquote, urljoin, urlparse
 import requests
 
 MIN_DATE = ""  # Empty = no date limit (grab all video URLs)
@@ -60,6 +62,7 @@ VIDEO_TITLE_RE = re.compile(r"<video:title>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*
 VIDEO_DUR_RE = re.compile(r"<video:duration>\s*(\d+)\s*</video:duration>", re.I)
 VIDEO_CONTENT_RE = re.compile(r"<video:content_loc>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)\s*(?:\]\]>)?\s*</video:content_loc>", re.S | re.I)
 VIDEO_TAG_RE = re.compile(r"<video:tag>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</video:tag>", re.S | re.I)
+VIDEO_CAT_RE = re.compile(r"<video:category>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</video:category>", re.S | re.I)
 IMAGE_TAG_RE = re.compile(r"<(?:video:thumbnail_loc|image:loc|thumbnail_loc|image)>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)\s*(?:\]\]>)?\s*</(?:video:thumbnail_loc|image:loc|thumbnail_loc|image)>", re.S | re.I)
 IMAGE_ATTR_RE = re.compile(r'https?://[^\s"\'<>]+?\.(?:jpe?g|png|webp|gif|avif)(?:\?[^\s"\'<>]*)?', re.I)
 
@@ -78,9 +81,15 @@ def _extract_images(block: str) -> list[str]:
 
 def _fetch_xml(session: requests.Session, url: str) -> str:
     last_exc: Exception | None = None
-    for attempt in range(3):
+    for attempt in range(6):
         try:
             r = session.get(url, headers=HDRS, timeout=30, allow_redirects=True)
+            if r.status_code == 429:
+                wait = 15 * (attempt + 1)
+                print(f"[!] 429 rate-limited on {url}, waiting {wait}s (attempt {attempt + 1}/6)...", flush=True)
+                time.sleep(wait)
+                last_exc = requests.HTTPError(f"429 Too Many Requests for {url}")
+                continue
             r.raise_for_status()
             raw = r.content
             if url.lower().endswith(".gz") or raw[:2] == b"\x1f\x8b":
@@ -91,8 +100,8 @@ def _fetch_xml(session: requests.Session, url: str) -> str:
             return raw.decode("utf-8", errors="replace")
         except Exception as exc:
             last_exc = exc
-            if attempt < 2:
-                time.sleep(1.0 * (attempt + 1))
+            if attempt < 5:
+                time.sleep(2.0 * (attempt + 1))
     raise last_exc or RuntimeError(f"Failed to fetch {url}")
 
 
@@ -534,6 +543,247 @@ def _enrich_record_from_page(rec: dict) -> bool:
     return updated
 
 
+NON_MODEL_CATEGORY_TAGS = {
+    "amateur", "big tits", "milf", "group sex", "fingering", "mature",
+    "rimming", "german", "masturbation", "fisting", "granny",
+}
+
+DEFAULT_MODEL_DB_PATHS = [
+    OUT_DIR / "model.json",
+    Path(r"D:\pornhoarder and sexyporn\model.json"),
+]
+
+DEFAULT_NPZ_SEARCH_PATHS = [
+    OUT_DIR / "pornstars_db_embeddings.npz",
+    Path(r"D:\pornhoarder and sexyporn\pornstars_db_embeddings.npz"),
+    Path(r"C:\Users\un\Desktop\imagevidematching\pornstars_db_embeddings.npz"),
+]
+
+_COMMON_SINGLE_WORDS = {
+    "angela", "alexis", "ashley", "austin", "bailey", "brooke", "camila", "carmen",
+    "chloe", "crystal", "danielle", "diamond", "emily", "hannah", "heather", "holly",
+    "jasmine", "jessica", "jordan", "kayla", "kelly", "kimberly", "lauren", "lexi",
+    "london", "madison", "megan", "melissa", "michelle", "molly", "morgan", "natalie",
+    "nicole", "olivia", "paige", "paris", "penelope", "rachel", "rebecca", "riley",
+    "savannah", "scarlett", "sophia", "summer", "sydney", "taylor", "tiffany", "vanessa",
+    "victoria", "violet", "whitney", "blonde", "brunette", "college", "cousin", "daddy",
+    "doctor", "family", "friend", "girlfriend", "hardcore", "homemade", "lesbian",
+    "massage", "mature", "milf", "mommy", "mother", "naughty", "office", "onlyfans",
+    "orgasm", "petite", "pussy", "reality", "school", "secret", "sister", "stepmom",
+    "stepsister", "stranger", "student", "teacher", "threesome", "virgin", "wedding",
+    "angel", "bella", "candy", "cherry", "daisy", "ginger", "heaven", "honey", "ivory",
+    "jewel", "kitty", "lovely", "lucky", "magic", "mercy", "misty", "peaches", "penny",
+    "phoenix", "princess", "raven", "scarlet", "shadow", "sierra", "silver", "stella",
+    "stormy", "sugar", "sunny", "sweet", "trinity", "velvet", "venus", "winter",
+    "amateur", "anal", "asian", "audition", "beauty", "behind", "bigass", "bigtits",
+    "bitch", "black", "blowjob", "british", "casting", "cheating", "chinese", "christmas",
+    "closeup", "couple", "creampie", "cumshot", "curvy", "deepthroat", "delivery", "desire",
+    "dirty", "doggystyle", "double", "ebony", "english", "european", "facial", "fantasy",
+    "female", "fetish", "finger", "fitness", "french", "fucking", "gangbang", "german",
+    "glamour", "gorgeous", "hairy", "handjob", "hentai", "horny", "hotwife", "housewife",
+    "indian", "innocent", "interracial", "italian", "japanese", "kitchen", "korean", "latina",
+    "lingerie", "little", "missionary", "monster", "morning", "natural", "neighbor", "orgy",
+    "outdoor", "panties", "passion", "perfect", "piercing", "pleasure", "polish", "pornstar",
+    "pregnant", "pretty", "private", "public", "redhead", "riding", "roleplay", "rough",
+    "russian", "schoolgirl", "seduction", "sensual", "shower", "skinny", "sloppy", "small",
+    "smoking", "spanish", "special", "squirt", "stepbro", "stepdad", "stockings", "stripper",
+    "sucking", "swallow", "tattoo", "tattoos", "tight", "titjob", "training", "vintage",
+    "webcam", "young",
+}
+
+_NPZ_LOCK = threading.Lock()
+_NPZ_MATCHER_CACHE: dict[str, object] = {}
+
+
+def _resolve_model_db_path(explicit: str = "") -> Path | None:
+    if explicit:
+        p = Path(explicit)
+        return p if p.is_file() else None
+    for cand in DEFAULT_MODEL_DB_PATHS:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def load_model_matcher(model_json_path: Path | None) -> dict[tuple[str, ...], str]:
+    """Load model.json (100k+ models) into an O(1) n-gram dict (from pornhoarder/sxyprn_tool)."""
+    if not model_json_path or not model_json_path.is_file():
+        return {}
+    try:
+        names = json.loads(model_json_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    ngram_index: dict[tuple[str, ...], str] = {}
+    for m in names:
+        if not isinstance(m, str):
+            continue
+        m_clean = m.strip()
+        if m_clean.lower() in NON_MODEL_CATEGORY_TAGS:
+            continue
+        toks = re.findall(r"[a-z0-9]+", m_clean.lower())
+        if not toks or len(toks) > 4:
+            continue
+        if len(toks) == 1:
+            if len(toks[0]) >= 7 and toks[0].isalpha() and toks[0] not in _COMMON_SINGLE_WORDS:
+                ngram_index[(toks[0],)] = m_clean
+        elif any(len(t) >= 2 and t.isalpha() for t in toks):
+            ngram_index[tuple(toks)] = m_clean
+    return ngram_index
+
+
+def detect_models_in_title(title: str, ngram_index: dict[tuple[str, ...], str]) -> list[str]:
+    if not title or not ngram_index:
+        return []
+    toks = re.findall(r"[a-z0-9]+", title.lower())
+    found: list[str] = []
+    seen: set[tuple[str, ...]] = set()
+    for n in (4, 3, 2, 1):
+        for i in range(len(toks) - n + 1):
+            key = tuple(toks[i : i + n])
+            if key in ngram_index and key not in seen:
+                seen.add(key)
+                found.append(ngram_index[key])
+    return [
+        nm for nm in found
+        if not any(nm.lower() != o.lower() and nm.lower() in o.lower() for o in found)
+    ]
+
+
+def _resolve_npz_path(explicit: str = "") -> Path | None:
+    if explicit:
+        p = Path(explicit)
+        return p if p.is_file() else None
+    for cand in DEFAULT_NPZ_SEARCH_PATHS:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _get_npz_matcher(npz_path: Path):
+    """Thread-safe lazy loader for PornstarMatcher backed by pornstars_db_embeddings.npz."""
+    key = str(npz_path.resolve())
+    with _NPZ_LOCK:
+        if key in _NPZ_MATCHER_CACHE:
+            return _NPZ_MATCHER_CACHE[key]
+        for search_dir in (OUT_DIR, npz_path.parent, Path(r"C:\Users\un\Desktop\imagevidematching")):
+            if (search_dir / "pornstar_db.py").is_file() and str(search_dir) not in sys.path:
+                sys.path.insert(0, str(search_dir))
+        from pornstar_db import PornstarMatcher  # type: ignore
+
+        # PornstarMatcher loads <stem>_embeddings.npz from db_path
+        stem = npz_path.stem
+        if stem.endswith("_embeddings"):
+            db_path = npz_path.with_name(stem[: -len("_embeddings")] + ".json")
+        else:
+            db_path = npz_path.with_suffix(".json")
+        print(f"[npz-face] Loading PornstarMatcher using {npz_path} ...", flush=True)
+        matcher = PornstarMatcher(db_path)
+        _NPZ_MATCHER_CACHE[key] = matcher
+        return matcher
+
+
+def _run_model_fallbacks(
+    records: list[dict],
+    model_index: dict[tuple[str, ...], str],
+    npz_path: Path | None,
+    npz_face: bool,
+    npz_limit: int = 500,
+    npz_min_sim: float | None = None,
+    npz_top_k: int = 3,
+    label: str = "",
+) -> tuple[int, int]:
+    """
+    2-stage fallback for records still missing models after direct extraction:
+      Stage 2: Match title against model.json (O(1) n-gram index)
+      Stage 3: If still empty and thumbnail exists, run 512-d ArcFace .npz face matching
+    """
+    db_matched = 0
+    if model_index:
+        for rec in records:
+            if rec.get("models"):
+                continue
+            title = str(rec.get("title") or "")
+            found = detect_models_in_title(title, model_index)
+            if not found and rec.get("url"):
+                found = detect_models_in_title(_title_from_url(str(rec["url"])), model_index)
+            if found:
+                rec["models"] = found
+                rec["model_match_source"] = "model_db"
+                db_matched += 1
+        if db_matched:
+            print(f"[model-db] {label}: matched {db_matched:,} records via model.json", flush=True)
+
+    face_matched = 0
+    if npz_face and npz_path is not None:
+        unmatched = [
+            rec for rec in records
+            if not rec.get("models")
+            and (rec.get("thumbnail") or rec.get("thumbnail_url"))
+            and rec.get("model_match_source") != "npz_face_failed"
+        ]
+        targets = unmatched if npz_limit <= 0 else unmatched[:npz_limit]
+        if targets:
+            try:
+                matcher = _get_npz_matcher(npz_path)
+                from pornstar_db import MIN_ACCURACY_BENCHMARK  # type: ignore
+
+                thresh = MIN_ACCURACY_BENCHMARK if npz_min_sim is None else npz_min_sim
+                print(
+                    f"[npz-face] {label}: {len(unmatched):,} still missing models; "
+                    f"running thumbnail face-matching on {len(targets):,} (min_sim={thresh})...",
+                    flush=True,
+                )
+                for n, rec in enumerate(targets, 1):
+                    thumb = str(rec.get("thumbnail") or rec.get("thumbnail_url") or "")
+                    try:
+                        hits = matcher.match_image(thumb, min_sim=thresh, top_k=npz_top_k)
+                    except Exception as exc:
+                        rec["model_match_source"] = "npz_face_failed"
+                        rec["face_match_error"] = str(exc)
+                        hits = []
+                    names: list[str] = []
+                    seen_low: set[str] = set()
+                    for h in hits or []:
+                        nm = (h.get("name") or "").strip() if isinstance(h, dict) else ""
+                        if nm and nm.lower() not in seen_low:
+                            seen_low.add(nm.lower())
+                            names.append(nm)
+                    if names:
+                        rec["models"] = names
+                        rec["model_match_source"] = "npz_face"
+                        best_sim = (
+                            hits[0].get("similarity") or hits[0].get("score")
+                            if hits and isinstance(hits[0], dict)
+                            else None
+                        )
+                        rec["model_face_similarity"] = best_sim
+                        face_matched += 1
+                    elif rec.get("model_match_source") != "npz_face_failed":
+                        rec["model_match_source"] = "npz_face_failed"
+                    if n % 25 == 0 or n == len(targets):
+                        print(f"[npz-face] {label}: {n}/{len(targets)} checked (+{face_matched} matched)", flush=True)
+            except Exception as exc:
+                print(f"[!] [npz-face] {label}: face matching unavailable ({exc})", flush=True)
+    return db_matched, face_matched
+
+
+def _load_known_models(session: requests.Session, model_sitemaps: list[str]) -> set[str]:
+    """Fetch model sitemaps sequentially (avoids 429 rate limits) to get canonical model names."""
+    known: set[str] = set()
+    for u in model_sitemaps:
+        try:
+            xml = _fetch_xml(session, u)
+        except Exception as exc:
+            print(f"[!] Failed model sitemap {u}: {exc}", flush=True)
+            continue
+        for m in LOC_RE.finditer(xml):
+            loc = html_lib.unescape(m.group(1).strip())
+            q = parse_qs(urlparse(loc).query).get("q", [""])[0].strip()
+            if q and q.lower() not in NON_MODEL_CATEGORY_TAGS:
+                known.add(q.lower())
+    return known
+
+
 def _collect_site(
     name: str,
     index_url: str,
@@ -546,6 +796,11 @@ def _collect_site(
     english_only: bool,
     enrich_pages: bool = False,
     enrich_limit: int = 500,
+    model_index: dict[tuple[str, ...], str] | None = None,
+    npz_path: Path | None = None,
+    npz_face: bool = False,
+    npz_limit: int = 500,
+    npz_min_sim: float | None = None,
 ) -> tuple[str, int, int]:
     session = requests.Session()
     records_by_url = _load_existing(name, min_date, english_only)
@@ -555,52 +810,13 @@ def _collect_site(
     # Recursive BFS expansion: handles 1-level, 2-level, and 3-level nested <sitemapindex> + &amp; in <loc>
     queue: deque[str] = deque([index_url])
     visited_sitemaps: set[str] = set()
+    leaf_sitemaps: list[str] = []
+    model_sitemaps: list[str] = []
+    known_models: set[str] = set()
     processed_leaf_sitemaps = 0
 
-    while queue:
-        if max_per_site and (len(records_by_url) - before) >= max_per_site:
-            break
-        if max_child_sitemaps > 0 and processed_leaf_sitemaps >= max_child_sitemaps:
-            break
-
-        sm_url = queue.popleft()
-        if sm_url in visited_sitemaps:
-            continue
-        visited_sitemaps.add(sm_url)
-
-        try:
-            xml = _fetch_xml(session, sm_url)
-        except Exception as exc:
-            if sm_url == index_url:
-                print(f"[!] {name}: failed to fetch {index_url} ({exc})", flush=True)
-            continue
-
-        if "<sitemapindex" in xml.lower():
-            children: list[str] = []
-            for m in SITEMAP_BLOCK_RE.finditer(xml):
-                block = m.group(1)
-                loc_m = LOC_RE.search(block)
-                if not loc_m:
-                    continue
-                loc_url = html_lib.unescape(loc_m.group(1).strip())
-                if not _is_video_sitemap(loc_url, name):
-                    continue
-                lm_m = LASTMOD_RE.search(block)
-                lm = lm_m.group(1) if lm_m else ""
-                if min_date and lm and lm < min_date:
-                    continue
-                if loc_url not in visited_sitemaps:
-                    children.append(loc_url)
-            vid_only = [u for u in children if any(k in u.lower() for k in ("video", "movie", "post-sitemap"))]
-            if vid_only:
-                children = vid_only
-            if max_child_sitemaps > 0 and len(children) > max_child_sitemaps:
-                half = max_child_sitemaps // 2
-                children = children[:half] + children[-(max_child_sitemaps - half):]
-            for c_url in children:
-                queue.append(c_url)
-            continue
-
+    def _process_leaf_xml(xml: str) -> None:
+        nonlocal processed_leaf_sitemaps
         processed_leaf_sitemaps += 1
         for m in URL_BLOCK_RE.finditer(xml):
             block = m.group(1)
@@ -614,7 +830,7 @@ def _collect_site(
             if not _is_video_url(u, name):
                 continue
             existing_rec = records_by_url.get(u)
-            if existing_rec is not None and existing_rec.get("thumbnail") and existing_rec.get("duration"):
+            if existing_rec is not None and existing_rec.get("thumbnail") and existing_rec.get("duration") and existing_rec.get("models"):
                 continue
             vt_m = VIDEO_TITLE_RE.search(block)
             title = html_lib.unescape(vt_m.group(1).strip()) if vt_m and vt_m.group(1).strip() else _title_from_url(u)
@@ -625,6 +841,15 @@ def _collect_site(
             cloc_m = VIDEO_CONTENT_RE.search(block)
             content_url = html_lib.unescape(cloc_m.group(1).strip()) if cloc_m else ""
             tags = [html_lib.unescape(t.strip()) for t in VIDEO_TAG_RE.findall(block) if t.strip()]
+            if not tags and known_models:
+                seen_m: set[str] = set()
+                for cat_raw in VIDEO_CAT_RE.findall(block):
+                    for part in html_lib.unescape(cat_raw).split(","):
+                        nm = part.strip()
+                        low = nm.lower()
+                        if nm and low in known_models and low not in seen_m:
+                            seen_m.add(low)
+                            tags.append(nm)
             imgs = _extract_images(block)
             thumb = imgs[0] if imgs else ""
             if existing_rec is not None:
@@ -661,6 +886,83 @@ def _collect_site(
             if max_per_site and (len(records_by_url) - before) >= max_per_site:
                 break
 
+    # Step 1: expand sitemapindex levels to collect leaf video sitemaps (and model sitemaps if present)
+    while queue:
+        sm_url = queue.popleft()
+        if sm_url in visited_sitemaps:
+            continue
+        visited_sitemaps.add(sm_url)
+
+        try:
+            xml = _fetch_xml(session, sm_url)
+        except Exception as exc:
+            if sm_url == index_url:
+                print(f"[!] {name}: failed to fetch {index_url} ({exc})", flush=True)
+            continue
+
+        if "<sitemapindex" in xml.lower():
+            children: list[str] = []
+            for m in SITEMAP_BLOCK_RE.finditer(xml):
+                block = m.group(1)
+                loc_m = LOC_RE.search(block)
+                if not loc_m:
+                    continue
+                loc_url = html_lib.unescape(loc_m.group(1).strip())
+                if "sitemap_models" in loc_url.lower() and loc_url not in model_sitemaps:
+                    model_sitemaps.append(loc_url)
+                if not _is_video_sitemap(loc_url, name):
+                    continue
+                lm_m = LASTMOD_RE.search(block)
+                lm = lm_m.group(1) if lm_m else ""
+                if min_date and lm and lm < min_date:
+                    continue
+                if loc_url not in visited_sitemaps:
+                    children.append(loc_url)
+            vid_only = [u for u in children if any(k in u.lower() for k in ("video", "movie", "post-sitemap", "vids"))]
+            if vid_only:
+                children = vid_only
+            if max_child_sitemaps > 0 and len(children) > max_child_sitemaps:
+                half = max_child_sitemaps // 2
+                children = children[:half] + children[-(max_child_sitemaps - half):]
+            if children and all("sitemap" in c.lower() for c in children) and len(children) > 10:
+                leaf_sitemaps.extend(children)
+            else:
+                for c_url in children:
+                    queue.append(c_url)
+            continue
+
+        if model_sitemaps and not known_models:
+            known_models = _load_known_models(session, model_sitemaps)
+            print(f"[+] {name}: loaded {len(known_models):,} known models from {len(model_sitemaps)} model sitemaps", flush=True)
+        _process_leaf_xml(xml)
+        if max_per_site and (len(records_by_url) - before) >= max_per_site:
+            break
+        if max_child_sitemaps > 0 and processed_leaf_sitemaps >= max_child_sitemaps:
+            break
+
+    # Step 2: fetch leaf video sitemaps sequentially with keep-alive session (avoids 429 rate limits)
+    if leaf_sitemaps:
+        if model_sitemaps and not known_models:
+            known_models = _load_known_models(session, model_sitemaps)
+            print(f"[+] {name}: loaded {len(known_models):,} known models from {len(model_sitemaps)} model sitemaps", flush=True)
+        if max_child_sitemaps > 0:
+            leaf_sitemaps = leaf_sitemaps[:max_child_sitemaps]
+        total_leaves = len(leaf_sitemaps)
+        failed_leaves = 0
+
+        for idx, u in enumerate(leaf_sitemaps, start=1):
+            try:
+                xml = _fetch_xml(session, u)
+                _process_leaf_xml(xml)
+            except Exception as exc:
+                failed_leaves += 1
+                print(f"[!] {name}: failed {u} ({exc})", flush=True)
+            if idx % 25 == 0 or idx == total_leaves:
+                with_models = sum(1 for r in records_by_url.values() if r.get("models"))
+                print(f"    {name}: {idx}/{total_leaves} sitemaps ({len(records_by_url):,} urls, {with_models:,} with models, {failed_leaves} failed)", flush=True)
+            if max_per_site and (len(records_by_url) - before) >= max_per_site:
+                break
+
     # Optional direct-page enrichment for records missing thumbnail, duration, or models
     enriched_count = 0
     if enrich_pages:
@@ -677,8 +979,20 @@ def _collect_site(
             with ThreadPoolExecutor(max_workers=12) as epool:
                 enriched_count = sum(1 for ok in epool.map(_enrich_record_from_page, to_enrich) if ok)
 
-    # Sort newest first and write clean JSON (auto-splitting if > 95 MiB)
+    # Sort newest first
     ordered = sorted(records_by_url.values(), key=lambda r: (r.get("lastmod", ""), r.get("url", "")), reverse=True)
+
+    # Tier 2 (model.json n-gram title matching) & Tier 3 (.npz thumbnail face matching)
+    db_matched, face_matched = _run_model_fallbacks(
+        ordered,
+        model_index=model_index or {},
+        npz_path=npz_path,
+        npz_face=npz_face,
+        npz_limit=npz_limit,
+        npz_min_sim=npz_min_sim,
+        label=name,
+    )
+
     for idx, rec in enumerate(ordered, start=1):
         rec["no"] = idx
 
@@ -686,7 +1000,9 @@ def _collect_site(
     added = len(ordered) - before
     files_note = ", ".join(p.name for p in written) if written else "none"
     enrich_note = f", enriched={enriched_count:,}" if enrich_pages else ""
-    print(f"[OK] {name}: total={len(ordered):,} (+{added:,} new{enrich_note}) -> {files_note}", flush=True)
+    db_note = f", model_db=+{db_matched:,}" if db_matched else ""
+    face_note = f", npz_face=+{face_matched:,}" if face_matched else ""
+    print(f"[OK] {name}: total={len(ordered):,} (+{added:,} new{enrich_note}{db_note}{face_note}) -> {files_note}", flush=True)
     return name, len(ordered), added
 
 
@@ -733,12 +1049,62 @@ def main() -> int:
     parser.add_argument("--enrich-pages", action="store_true", help="Directly fetch new video pages to fill missing thumbnail, duration, models, upload_date")
     parser.add_argument("--no-enrich-pages", action="store_true", help="Disable automatic direct-page enrichment on --min-date/--today-only runs")
     parser.add_argument("--enrich-limit", type=int, default=500, help="Max new/incomplete video pages to enrich per site (default: 500; 0 = unlimited)")
+    parser.add_argument("--model-db", default="", help="Path to model.json database for Tier-2 title matching (auto-detected if omitted)")
+    parser.add_argument("--no-model-db", action="store_true", help="Disable Tier-2 model.json title matching")
+    parser.add_argument("--npz-face", action="store_true", help="Enable Tier-3 512-d ArcFace .npz thumbnail face matching for records still missing models")
+    parser.add_argument("--no-npz-face", action="store_true", help="Disable Tier-3 .npz thumbnail face matching")
+    parser.add_argument("--npz-path", default="", help="Path to pornstars_db_embeddings.npz (auto-detected if omitted)")
+    parser.add_argument("--npz-limit", type=int, default=500, help="Max unmatched thumbnails to face-match per site (default: 500; 0 = unlimited)")
+    parser.add_argument("--npz-min-sim", type=float, default=None, help="Minimum cosine similarity for .npz face matching (default: 0.40)")
+    parser.add_argument("--match-json", default="", help="Run Tier-2 (model.json) + Tier-3 (.npz face) directly on an existing JSON file and update it in place")
     args = parser.parse_args()
 
     if args.today_only:
         args.min_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
     enrich_pages = (args.enrich_pages or bool(args.min_date)) and not args.no_enrich_pages
+
+    model_db_path = None if args.no_model_db else _resolve_model_db_path(args.model_db)
+    model_index = load_model_matcher(model_db_path) if model_db_path else {}
+    if model_index:
+        print(f"[+] Loaded {len(model_index):,} n-gram model entries from {model_db_path}", flush=True)
+
+    npz_path = None if args.no_npz_face else _resolve_npz_path(args.npz_path)
+    npz_face = (args.npz_face or bool(args.min_date)) and not args.no_npz_face and (npz_path is not None)
+
+    if args.match_json:
+        target_path = Path(args.match_json)
+        if not target_path.is_file():
+            print(f"[!] File not found: {target_path}", flush=True)
+            return 1
+        records: list[dict] = []
+        with target_path.open("r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if "{" not in line:
+                    continue
+                try:
+                    records.append(json.loads(line.strip().rstrip(",")))
+                except Exception:
+                    continue
+        db_m, face_m = _run_model_fallbacks(
+            records,
+            model_index=model_index,
+            npz_path=npz_path,
+            npz_face=bool(args.npz_face and not args.no_npz_face and npz_path is not None),
+            npz_limit=args.npz_limit,
+            npz_min_sim=args.npz_min_sim,
+            label=target_path.name,
+        )
+        with target_path.open("wb") as fh:
+            fh.write(b"[\n")
+            for idx, r in enumerate(records):
+                if idx:
+                    fh.write(b",\n")
+                fh.write(json.dumps(r, ensure_ascii=False).encode("utf-8"))
+            fh.write(b"\n]\n")
+        total_with = sum(1 for r in records if r.get("models"))
+        print(f"[DONE] {target_path}: {total_with:,}/{len(records):,} now have models (model_db=+{db_m:,}, npz_face=+{face_m:,})", flush=True)
+        return 0
 
     inc_sites = set(_split_csv(args.sites))
     exc_sites = set(_split_csv(args.exclude_sites))
@@ -780,6 +1146,11 @@ def main() -> int:
                 english_only,
                 enrich_pages,
                 args.enrich_limit,
+                model_index,
+                npz_path,
+                npz_face,
+                args.npz_limit,
+                args.npz_min_sim,
             )
             for name, url in sources
         ]
