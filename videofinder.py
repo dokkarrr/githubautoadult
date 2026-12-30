@@ -891,12 +891,28 @@ def score_metadata(
     return total, bd
 
 
+def _json_matches_selected_sites(filename: str, match_sites: list[str]) -> bool:
+    low = filename.lower()
+    stem = low[:-5] if low.endswith(".json") else low
+    for raw in match_sites:
+        s = raw.strip().lower().removesuffix(".json")
+        if not s or s == "all":
+            return True
+        base = s.split(".")[0]
+        if stem == s or low == f"{s}.json":
+            return True
+        if base and (stem == base or re.fullmatch(rf"{re.escape(base)}\d+", stem) or stem.startswith(f"{base}_")):
+            return True
+    return False
+
+
 def search_pipeline(
     query: QueryInput,
     json_dir: Path,
     top_k: int = 20,
     min_score: float = 35.0,
     fetch_thumbs: bool = False,
+    match_sites: list[str] | None = None,
 ) -> tuple[list[dict], dict]:
     t0 = time.time()
     title_tokens = tokenize(query.title)
@@ -926,8 +942,14 @@ def search_pipeline(
     if daily_dir.is_dir():
         json_files.extend(sorted(daily_dir.glob("*.json")))
 
+    _skip_non_sitemaps = {"voe_uploads.json", "model.json", "current_run_report.json", "voe_report_data.json"}
+    selected_sites = [s.strip().lower() for s in (match_sites or []) if s.strip() and s.strip().lower() != "all"]
+
     for jf in json_files:
-        if jf.name.lower().startswith("brazzers") or jf.name.lower() == "voe_uploads.json":
+        jlow = jf.name.lower()
+        if jlow.startswith("brazzers") or jlow in _skip_non_sitemaps:
+            continue
+        if selected_sites and not _json_matches_selected_sites(jf.name, selected_sites):
             continue
         file_scanned = 0
         file_hits = 0
@@ -1650,6 +1672,7 @@ def main() -> int:
     parser.add_argument("--dir", type=Path, default=Path(__file__).parent)
     parser.add_argument("--top", type=int, default=20)
     parser.add_argument("--min-score", type=float, default=35.0)
+    parser.add_argument("--match-sites", default="", help="Comma-separated target sites to match against (e.g. pornhd3x.tv,watchporn.to,fpo.xxx; empty/all = all sites)")
     parser.add_argument("--save-results", type=Path, default=None)
     # adult.py auto-download integration options
     parser.add_argument("--no-download", action="store_true", help="Only search & show HTML results; skip auto-downloading via adult.py")
@@ -1849,12 +1872,14 @@ def _run_single_query(args: argparse.Namespace, skip_hosts: set[str], no_open: b
             return 0, {"status": "SKIPPED_DONE", "url": args.url}
     query = load_query_from_args(args)
     print("Query:", query)
+    match_sites_list = [s.strip() for s in (args.match_sites or "").split(",") if s.strip()]
     matches, stats = search_pipeline(
         query,
         json_dir=args.dir,
         top_k=args.top,
         min_score=args.min_score,
         fetch_thumbs=not args.no_thumbs,
+        match_sites=match_sites_list or None,
     )
 
     print(f"\n=== TOP {len(matches)} MATCHES ===")

@@ -25,6 +25,30 @@ on:
         type: string
         required: false
         default: ""
+      match_site:
+        description: "Select a single target site .json to match & download from (or 'all')"
+        type: choice
+        default: all
+        options:
+          - all
+          - pornhd3x.tv
+          - watchporn.to
+          - fullvideosporn.com
+          - porntrex.com
+          - xozilla.com
+          - xmegadrive.com
+          - fpo.xxx
+          - 4kporno.xxx
+          - eporner.com
+          - freepornvideos.xxx
+          - xxvideoss.org
+          - pornhoarder
+          - pornx.to
+      match_sites:
+        description: "Optional comma-separated target sites to match with (overrides match_site, e.g. pornhd3x.tv,watchporn.to,fpo.xxx)"
+        type: string
+        required: false
+        default: ""
       format:
         description: "yt-dlp format selector"
         type: string
@@ -116,6 +140,8 @@ jobs:
           CONNECTIONS: ${{ inputs.connections || '8' }}
           CLEANUP_EVERY: ${{ inputs.cleanup_every || '10' }}
           TEST_MODE: ${{ inputs.test_mode || 'false' }}
+          MATCH_SITE: ${{ inputs.match_site || 'all' }}
+          MATCH_SITES: ${{ inputs.match_sites || '' }}
         run: |
           python - <<'PY'
           import json, os, subprocess, sys
@@ -230,6 +256,9 @@ jobs:
 
               if test_mode:
                   cmd.append("--download-test")
+              ms = os.environ.get("MATCH_SITES", "").strip() or os.environ.get("MATCH_SITE", "all").strip()
+              if ms and ms.lower() != "all":
+                  cmd.extend(["--match-sites", ms])
               if proxy:
                   cmd.extend(["--proxy", proxy])
 
@@ -258,6 +287,8 @@ jobs:
           if [ -n "${{ inputs.models }}" ]; then ARGS+=(--models "${{ inputs.models }}"); fi
           if [ -n "${{ inputs.title }}" ]; then ARGS+=(--title "${{ inputs.title }}"); fi
           if [ "${{ inputs.test_mode }}" = "true" ]; then ARGS+=(--download-test); fi
+          MS="${{ inputs.match_sites || inputs.match_site }}"
+          if [ -n "$MS" ] && [ "$MS" != "all" ]; then ARGS+=(--match-sites "$MS"); fi
           if [ -n "$PROXY_URL" ]; then ARGS+=(--proxy "$PROXY_URL"); fi
           python videofinder.py "${ARGS[@]}"
 
