@@ -207,7 +207,6 @@ jobs:
                   pass
               if items:
                   return items
-              # Standard JSON list fallback
               data = json.loads(raw_text)
               raw = data.get("items") if isinstance(data, dict) else (data if isinstance(data, list) else [])
               out = []
@@ -248,9 +247,7 @@ jobs:
               if max_urls > 0 and len(queue) >= max_urls:
                   break
 
-          print(f"
-[+] Total selected queue: {len(queue)} URL(s) (max_urls={max_urls}, already_done={len(done_urls):,})
-", flush=True)
+          print(f"[+] Total selected queue: {len(queue)} URL(s) (max_urls={max_urls}, already_done={len(done_urls):,})", flush=True)
           if not queue:
               sys.exit(0)
 
