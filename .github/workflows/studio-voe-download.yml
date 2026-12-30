@@ -42,6 +42,11 @@ on:
         type: string
         required: false
         default: ""
+      models:
+        description: "Optional model filter (comma-separated, auto-matches 'tru kait'/'trukait'/'tru-kait', e.g. 'tru kait, nicole aniston')"
+        type: string
+        required: false
+        default: ""
       match_site:
         description: "Select a single target site .json to match & download from (or 'all')"
         type: choice
@@ -136,6 +141,7 @@ jobs:
           PROXY_URL: ${{ secrets.PROXY_URL }}
           STUDIO_SINGLE: ${{ inputs.studio || 'naughtyamerica' }}
           STUDIOS_MULTI: ${{ inputs.studios || '' }}
+          FILTER_MODELS: ${{ inputs.models || '' }}
           MATCH_SITE: ${{ inputs.match_site || 'all' }}
           MATCH_SITES: ${{ inputs.match_sites || '' }}
           MAX_URLS: ${{ inputs.max_urls || '30' }}
@@ -145,9 +151,11 @@ jobs:
           TEST_MODE: ${{ inputs.test_mode || 'false' }}
         run: |
           python - <<'PY'
-          import json, os, subprocess, sys, urllib.request
+          import json, os, re, subprocess, sys, urllib.request
+          from concurrent.futures import ThreadPoolExecutor
           from datetime import datetime, timezone
           from pathlib import Path
+          from urllib.parse import urlparse
           import generate_report as gr
 
           ALL_STUDIOS = [
@@ -261,14 +269,56 @@ jobs:
                   print(f"[err] Could not fetch {raw_url}: {exc}", flush=True)
                   return []
 
+          def compile_model_matchers(raw: str):
+              out = []
+              for part in (raw or "").split(","):
+                  s = part.strip()
+                  if not s:
+                      continue
+                  tok = re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+                  comp = re.sub(r"[^a-z0-9]+", "", s.lower())
+                  if tok or comp:
+                      out.append((tok, comp))
+              return out
+
+          def item_matches_models(it: dict, matchers) -> bool:
+              if not matchers:
+                  return True
+              u = str(it.get("url") or "")
+              t = str(it.get("title") or "")
+              rm = it.get("models") or ""
+              mlist = [str(x).strip() for x in rm if str(x).strip()] if isinstance(rm, list) else [x.strip() for x in str(rm).split(",") if x.strip()]
+              mcomps = {re.sub(r"[^a-z0-9]+", "", x.lower()) for x in mlist}
+              path = urlparse(u).path or ""
+              hay_w = " " + re.sub(r"[^a-z0-9]+", " ", f"{t} {path} {' '.join(mlist)}".lower()).strip() + " "
+              hay_c = re.sub(r"[^a-z0-9]+", "", f"{t} {path}".lower())
+              for tok, comp in matchers:
+                  if comp and comp in mcomps:
+                      return True
+                  if tok and f" {tok} " in hay_w:
+                      return True
+                  if len(comp) >= 6 and comp in hay_c:
+                      return True
+              return False
+
+          filter_models_raw = os.environ.get("FILTER_MODELS", "").strip()
+          model_matchers = compile_model_matchers(filter_models_raw)
+          if model_matchers:
+              print(f"[+] Model filter active: {[t for t, _ in model_matchers]} (matches models, title & URL slug variants)", flush=True)
+
+          # Fetch selected studio JSONs in parallel for fast multi-studio / all-studio scanning
+          with ThreadPoolExecutor(max_workers=min(8, max(1, len(selected)))) as pool:
+              fetched_studios = list(zip(selected, pool.map(fetch_studio_items, selected)))
+
           queue = []
           seen = set()
-          for st in selected:
-              items = fetch_studio_items(st)
+          for st, items in fetched_studios:
               added = 0
               for it in items:
                   url = str(it.get("url") or "").strip()
                   if not url or url in seen or url in done_urls:
+                      continue
+                  if model_matchers and not item_matches_models(it, model_matchers):
                       continue
                   seen.add(url)
                   queue.append((st, it))
