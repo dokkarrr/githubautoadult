@@ -122,6 +122,7 @@ jobs:
           import json, os, subprocess, sys, urllib.request
           from datetime import datetime, timezone
           from pathlib import Path
+          import generate_report as gr
 
           ALL_STUDIOS = [
               "naughtyamerica", "brazzers", "vixen", "bellesa", "bellesahouse",
@@ -173,15 +174,10 @@ jobs:
 
           done_urls = read_done()
 
-          report_data_file = Path("voe_report_data.json")
-          report_by_url = {}
-          if report_data_file.exists():
-              try:
-                  for entry in json.loads(report_data_file.read_text(encoding="utf-8", errors="replace")):
-                      if isinstance(entry, dict) and entry.get("url"):
-                          report_by_url[entry["url"]] = entry
-              except Exception:
-                  pass
+          # Fresh per-run report list (ONLY current run URLs + all candidate probabilities)
+          current_run_items = []
+          current_run_file = Path("current_run_report.json")
+          current_run_file.write_text("[]", encoding="utf-8")
 
           def parse_adultinfo_json(raw_text: str) -> list[dict]:
               items = []
@@ -267,8 +263,14 @@ jobs:
           test_mode = os.environ.get("TEST_MODE", "false").lower() == "true"
           proxy = os.environ.get("PROXY_URL", "").strip()
 
+          vf_html = Path("video_finder_results.html")
           for idx, (st, it) in enumerate(queue, 1):
               url = str(it.get("url") or "").strip()
+              if vf_html.exists():
+                  try:
+                      vf_html.unlink()
+                  except OSError:
+                      pass
               cmd = [
                   sys.executable, "videofinder.py",
                   "--no-open",
@@ -304,9 +306,9 @@ jobs:
 
               print(f"[{idx}/{len(queue)}] [{st}] {title or url}", flush=True)
               rc = subprocess.call(cmd)
+              vf_data = gr.extract_videofinder_data(vf_html) or {}
               now_done = read_done()
-              is_matched = url in now_done
-              report_by_url[url] = {
+              current_run_items.append({
                   "url": url,
                   "studio": st,
                   "title": title,
@@ -314,17 +316,19 @@ jobs:
                   "date": rel_date,
                   "duration": dur_str,
                   "image": poster,
-                  "status": "matched" if is_matched else "unmatched",
-                  "reason": "Downloaded & uploaded to VOE" if is_matched else f"Unmatched or upload failed (exit {rc})",
+                  "matched": url in now_done,
+                  "videofinder": vf_data,
                   "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-              }
-              report_data_file.write_text(json.dumps(list(report_by_url.values()), indent=2, ensure_ascii=False), encoding="utf-8")
+              })
+              current_run_file.write_text(json.dumps(current_run_items, indent=2, ensure_ascii=False), encoding="utf-8")
               if rc != 0:
                   print(f"  [warn] videofinder.py exited {rc} for {url}", flush=True)
           PY
 
-      - name: Generate static GitHub Pages report.html (docs/index.html & docs/report.html)
+      - name: Generate current-run GitHub Pages report.html (docs/index.html & docs/report.html)
         if: always()
+        env:
+          REPORT_RUN_LABEL: "Run #${{ github.run_number }} (${{ inputs.studios || inputs.studio }})"
         run: python generate_report.py
 
       - name: Save tracking files & GitHub Pages report back to repo
@@ -332,13 +336,13 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for f in alreadydownloaduploadedurls.txt errors_facing_urls.txt voe_report_data.json report.html docs/index.html docs/report.html video_finder_results*.html; do
+          for f in alreadydownloaduploadedurls.txt errors_facing_urls.txt current_run_report.json report.html docs/index.html docs/report.html video_finder_results*.html; do
             if [ -f "$f" ]; then
               git add -f "$f"
             fi
           done
           if ! git diff --cached --quiet; then
-            git commit -m "Update VOE tracking & GitHub Pages report.html [skip ci]"
+            git commit -m "Update current-run VOE report.html (Run #${{ github.run_number }})"
             git pull --rebase origin main || true
             git push origin HEAD:main || true
           fi
