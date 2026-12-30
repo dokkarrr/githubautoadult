@@ -1,0 +1,217 @@
+name: Populate Input Studio Links
+
+on:
+  workflow_dispatch:
+    inputs:
+      studio:
+        description: "Select a single studio or 'all' studios from dokkarrr/adultinfo"
+        type: choice
+        default: naughtyamerica
+        options:
+          - all
+          - naughtyamerica
+          - brazzers
+          - vixen
+          - bellesa
+          - bellesahouse
+          - nubilefilms
+          - nubilesporn
+          - blacked
+          - blackedraw
+          - tushy
+          - tushyraw
+          - deeper
+          - slayed
+          - milfy
+          - wifey
+          - realitykings
+          - mofos
+          - twistys
+          - babes
+          - digitalplayground
+          - fakehub
+          - sexyhub
+          - teamskeet
+          - momsteachsex
+          - nfbusty
+          - girlsonlyporn
+          - hotcrazymess
+          - thatsitcomshow
+      studios:
+        description: "Optional comma-separated multiple studios (overrides dropdown, e.g. naughtyamerica,brazzers,vixen)"
+        type: string
+        required: false
+        default: ""
+      count_per_studio:
+        description: "How many pending URLs to add per selected studio (e.g. 50 for 1 studio, or 5 for all studios; 0 = all)"
+        type: string
+        required: false
+        default: "10"
+      write_mode:
+        description: "replace (overwrite inputstudiolink.txt) or append (keep existing links + add new ones)"
+        type: choice
+        default: replace
+        options:
+          - replace
+          - append
+
+permissions:
+  contents: write
+
+jobs:
+  populate-links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Populate mainstudioinputfile/inputstudiolink.txt (skipping alreadydownloaduploadedurls.txt)
+        env:
+          STUDIO_SINGLE: ${{ inputs.studio || 'naughtyamerica' }}
+          STUDIOS_MULTI: ${{ inputs.studios || '' }}
+          COUNT_PER_STUDIO: ${{ inputs.count_per_studio || '10' }}
+          WRITE_MODE: ${{ inputs.write_mode || 'replace' }}
+        run: |
+          python - <<'PY'
+          import json, os, sys, urllib.request
+          from pathlib import Path
+
+          ALL_STUDIOS = [
+              "naughtyamerica", "brazzers", "vixen", "bellesa", "bellesahouse",
+              "nubilefilms", "nubilesporn", "blacked", "blackedraw", "tushy",
+              "tushyraw", "deeper", "slayed", "milfy", "wifey", "realitykings",
+              "mofos", "twistys", "babes", "digitalplayground", "fakehub",
+              "sexyhub", "teamskeet", "momsteachsex", "nfbusty",
+              "girlsonlyporn", "hotcrazymess", "thatsitcomshow",
+          ]
+
+          ALIAS_MAP = {
+              "naughty america": "naughtyamerica",
+              "na": "naughtyamerica",
+              "brazzer": "brazzers",
+              "vixxen": "vixen",
+              "nubile": "nubilefilms",
+              "nubiles": "nubilesporn",
+              "bellesha": "bellesa",
+              "rk": "realitykings",
+              "dp": "digitalplayground",
+          }
+
+          def norm_studio(s: str) -> str:
+              k = s.strip().lower().removesuffix(".json")
+              return ALIAS_MAP.get(k, k)
+
+          multi_raw = os.environ.get("STUDIOS_MULTI", "").strip()
+          single_raw = os.environ.get("STUDIO_SINGLE", "naughtyamerica").strip()
+          if multi_raw:
+              raw_list = [norm_studio(x) for x in multi_raw.split(",") if x.strip()]
+              selected = ALL_STUDIOS if "all" in raw_list else raw_list
+          else:
+              s = norm_studio(single_raw)
+              selected = ALL_STUDIOS if s == "all" else [s]
+
+          cnt_raw = os.environ.get("COUNT_PER_STUDIO", "10").strip()
+          per_studio = int(cnt_raw) if cnt_raw.isdigit() else 10
+          write_mode = os.environ.get("WRITE_MODE", "replace").strip().lower()
+
+          # 1. Load already downloaded/uploaded URLs so we NEVER re-add them
+          done_file = Path("alreadydownloaduploadedurls.txt")
+          done_urls: set[str] = set()
+          if done_file.exists():
+              done_urls = {
+                  l.strip()
+                  for l in done_file.read_text(encoding="utf-8", errors="ignore").splitlines()
+                  if l.strip() and not l.strip().startswith("#")
+              }
+          print(f"[+] Loaded {len(done_urls):,} already-uploaded URLs to exclude from alreadydownloaduploadedurls.txt", flush=True)
+
+          # 2. Load existing inputstudiolink.txt if appending
+          out_file = Path("mainstudioinputfile/inputstudiolink.txt")
+          out_file.parent.mkdir(parents=True, exist_ok=True)
+          existing_lines: list[str] = []
+          seen_urls: set[str] = set(done_urls)
+          if write_mode == "append" and out_file.exists():
+              for line in out_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                  s = line.strip()
+                  if s and not s.startswith("#") and s in done_urls:
+                      continue
+                  existing_lines.append(line)
+                  if s and not s.startswith("#"):
+                      seen_urls.add(s)
+
+          def extract_urls_from_adultinfo_json(raw_text: str) -> list[str]:
+              urls: list[str] = []
+              def _hook(pairs):
+                  for k, v in pairs:
+                      kl = str(k).strip().lower()
+                      if kl in ("video url", "url") and v:
+                          u = str(v).strip()
+                          if u.startswith(("http://", "https://")):
+                              urls.append(u)
+                  return {}
+              try:
+                  json.loads(raw_text, object_pairs_hook=_hook)
+              except Exception:
+                  pass
+              return urls
+
+          def fetch_studio_urls(studio: str) -> list[str]:
+              raw_url = f"https://raw.githubusercontent.com/dokkarrr/adultinfo/main/{studio}.json"
+              try:
+                  req = urllib.request.Request(raw_url, headers={"User-Agent": "Mozilla/5.0"})
+                  raw_text = urllib.request.urlopen(req, timeout=45).read().decode("utf-8", errors="replace")
+                  return extract_urls_from_adultinfo_json(raw_text)
+              except Exception as exc:
+                  local_fb = Path(f"mainstudioinputfile/{studio}.json")
+                  if local_fb.exists():
+                      print(f"[warn] Remote fetch failed for {studio} ({exc}); using {local_fb}", flush=True)
+                      return extract_urls_from_adultinfo_json(local_fb.read_text(encoding="utf-8", errors="replace"))
+                  print(f"[err] Could not fetch {raw_url}: {exc}", flush=True)
+                  return []
+
+          new_lines: list[str] = []
+          total_added = 0
+          for st in selected:
+              all_u = fetch_studio_urls(st)
+              picked: list[str] = []
+              skipped_done = 0
+              for u in all_u:
+                  if u in done_urls:
+                      skipped_done += 1
+                      continue
+                  if u in seen_urls:
+                      continue
+                  seen_urls.add(u)
+                  picked.append(u)
+                  if per_studio > 0 and len(picked) >= per_studio:
+                      break
+              print(f"[+] {st}: total={len(all_u):,}, skipped_done={skipped_done:,}, added={len(picked)}", flush=True)
+              if picked:
+                  new_lines.append(f"# {st} ({len(picked)} URLs)")
+                  new_lines.extend(picked)
+                  total_added += len(picked)
+
+          final_lines = (existing_lines + ([""] if existing_lines and new_lines else []) + new_lines) if write_mode == "append" else new_lines
+          out_file.write_text("\n".join(final_lines) + ("\n" if final_lines else ""), encoding="utf-8")
+          print(f"\n[DONE] Wrote {total_added} new pending URL(s) to {out_file} (mode={write_mode})", flush=True)
+          PY
+
+      - name: Commit and push updated mainstudioinputfile/inputstudiolink.txt
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add mainstudioinputfile/inputstudiolink.txt
+          if ! git diff --cached --quiet; then
+            git commit -m "Populate inputstudiolink.txt (${{ inputs.studios || inputs.studio }}, ${{ inputs.count_per_studio }}/studio) [skip ci]"
+            git pull --rebase origin main || true
+            git push origin HEAD:main
+          else
+            echo "No changes to mainstudioinputfile/inputstudiolink.txt"
+          fi
