@@ -66,10 +66,14 @@ on:
         type: string
         required: false
         default: "500"
-      npz_face:
-        description: "Enable Tier-3 .npz thumbnail face matching when direct extraction and model.json find no models"
-        type: boolean
-        default: true
+      npz_face_mode:
+        description: "latest_only (default: face-match ONLY latest current dates across all sites), all_manual (face-match ALL dates manually), or off"
+        type: choice
+        default: latest_only
+        options:
+          - latest_only
+          - all_manual
+          - off
       npz_limit:
         description: "Max unmatched thumbnails to face-match per site (default 500; 0 = unlimited)"
         type: string
@@ -103,6 +107,7 @@ jobs:
           SITE_SEL="${{ inputs.site_select || 'all' }}"
           SITES_IN="${{ inputs.sites }}"
           MIN_DATE="${{ inputs.min_date }}"
+          NPZ_MODE="${{ inputs.npz_face_mode || 'latest_only' }}"
 
           if [ "$MODE" = "full_single_site" ]; then
             if [ -n "$SITES_IN" ]; then
@@ -146,10 +151,16 @@ jobs:
             fi
           fi
 
-          if [ "${{ inputs.npz_face }}" = "false" ]; then
-            ARGS+=(--no-npz-face)
-          else
+          # Tier-3 .npz face matching scope:
+          # - latest_only (default): ONLY runs when MIN_DATE is set (latest current dates across all sites)
+          # - all_manual: runs across ALL dates manually (--npz-all)
+          # - off: disables .npz face matching (Tier-1 + Tier-2 model.json still run)
+          if [ "$NPZ_MODE" = "all_manual" ]; then
+            ARGS+=(--npz-face --npz-all --npz-limit "${{ inputs.npz_limit || '500' }}")
+          elif [ "$NPZ_MODE" = "latest_only" ] && [ -n "$MIN_DATE" ]; then
             ARGS+=(--npz-face --npz-limit "${{ inputs.npz_limit || '500' }}")
+          else
+            ARGS+=(--no-npz-face)
           fi
 
           if [ -n "${{ inputs.include }}" ]; then ARGS+=(--include "${{ inputs.include }}"); fi

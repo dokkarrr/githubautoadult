@@ -755,6 +755,7 @@ def _run_model_fallbacks(
     npz_limit: int = 500,
     npz_min_sim: float | None = None,
     npz_top_k: int = 3,
+    npz_min_date: str = "",
     label: str = "",
 ) -> tuple[int, int]:
     """
@@ -785,6 +786,7 @@ def _run_model_fallbacks(
             if not rec.get("models")
             and (rec.get("thumbnail") or rec.get("thumbnail_url"))
             and rec.get("model_match_source") != "npz_face_failed"
+            and (not npz_min_date or str(rec.get("lastmod") or "") >= npz_min_date)
         ]
         targets = unmatched if npz_limit <= 0 else unmatched[:npz_limit]
         if targets:
@@ -867,6 +869,7 @@ def _collect_site(
     npz_face: bool = False,
     npz_limit: int = 500,
     npz_min_sim: float | None = None,
+    npz_all: bool = False,
 ) -> tuple[str, int, int]:
     session = requests.Session()
     records_by_url = _load_existing(name, min_date, english_only)
@@ -1049,6 +1052,9 @@ def _collect_site(
     ordered = sorted(records_by_url.values(), key=lambda r: (r.get("lastmod", ""), r.get("url", "")), reverse=True)
 
     # Tier 2 (model.json n-gram title matching) & Tier 3 (.npz thumbnail face matching)
+    # By default, Tier-3 face matching is scoped to lastmod >= min_date (latest current dates)
+    # unless --npz-all is explicitly passed for a manual full-archive run.
+    npz_scope_date = "" if npz_all else min_date
     db_matched, face_matched = _run_model_fallbacks(
         ordered,
         model_index=model_index or {},
@@ -1056,6 +1062,7 @@ def _collect_site(
         npz_face=npz_face,
         npz_limit=npz_limit,
         npz_min_sim=npz_min_sim,
+        npz_min_date=npz_scope_date,
         label=name,
     )
 
@@ -1118,6 +1125,7 @@ def main() -> int:
     parser.add_argument("--model-db", default="", help="Path to model.json database for Tier-2 title matching (auto-detected if omitted)")
     parser.add_argument("--no-model-db", action="store_true", help="Disable Tier-2 model.json title matching")
     parser.add_argument("--npz-face", action="store_true", help="Enable Tier-3 512-d ArcFace .npz thumbnail face matching for records still missing models")
+    parser.add_argument("--npz-all", action="store_true", help="Manual override: run Tier-3 .npz face matching across ALL dates (not just --min-date latest records)")
     parser.add_argument("--no-npz-face", action="store_true", help="Disable Tier-3 .npz thumbnail face matching")
     parser.add_argument("--npz-path", default="", help="Path to pornstars_db_embeddings.npz (auto-detected if omitted)")
     parser.add_argument("--npz-limit", type=int, default=500, help="Max unmatched thumbnails to face-match per site (default: 500; 0 = unlimited)")
@@ -1136,7 +1144,7 @@ def main() -> int:
         print(f"[+] Loaded {len(model_index):,} n-gram model entries from {model_db_path}", flush=True)
 
     npz_path = None if args.no_npz_face else _resolve_npz_path(args.npz_path)
-    npz_face = (args.npz_face or bool(args.min_date)) and not args.no_npz_face and (npz_path is not None)
+    npz_face = (args.npz_face or args.npz_all or bool(args.min_date)) and not args.no_npz_face and (npz_path is not None)
 
     if args.match_json:
         target_path = Path(args.match_json)
@@ -1217,6 +1225,7 @@ def main() -> int:
                 npz_face,
                 args.npz_limit,
                 args.npz_min_sim,
+                args.npz_all,
             )
             for name, url in sources
         ]
