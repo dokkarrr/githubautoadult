@@ -835,6 +835,35 @@ def _run_model_fallbacks(
     return db_matched, face_matched
 
 
+def _filter_tags_to_models(
+    raw_tags: list[str],
+    known_models: set[str],
+    model_index: dict[tuple[str, ...], str] | None,
+) -> list[str]:
+    """Keep only verified performer names from sitemap <video:tag>, dropping generic category tags."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for t in raw_tags:
+        nm = t.strip()
+        if not nm:
+            continue
+        low = nm.lower()
+        if low in NON_MODEL_CATEGORY_TAGS or low in _COMMON_SINGLE_WORDS or low in seen:
+            continue
+        if known_models and low in known_models:
+            seen.add(low)
+            out.append(nm)
+            continue
+        if model_index:
+            toks = tuple(re.findall(r"[a-z0-9]+", low))
+            if toks and toks in model_index:
+                canon = model_index[toks]
+                if canon.lower() not in seen:
+                    seen.add(canon.lower())
+                    out.append(canon)
+    return out
+
+
 def _load_known_models(session: requests.Session, model_sitemaps: list[str]) -> set[str]:
     """Fetch model sitemaps sequentially (avoids 429 rate limits) to get canonical model names."""
     known: set[str] = set()
@@ -909,7 +938,8 @@ def _collect_site(
             dur_str = dur_m.group(1).strip() if dur_m else ""
             cloc_m = VIDEO_CONTENT_RE.search(block)
             content_url = html_lib.unescape(cloc_m.group(1).strip()) if cloc_m else ""
-            tags = [html_lib.unescape(t.strip()) for t in VIDEO_TAG_RE.findall(block) if t.strip()]
+            raw_tags = [html_lib.unescape(t.strip()) for t in VIDEO_TAG_RE.findall(block) if t.strip()]
+            tags = _filter_tags_to_models(raw_tags, known_models, model_index) if (known_models or model_index) else []
             if not tags and known_models:
                 seen_m: set[str] = set()
                 for cat_raw in VIDEO_CAT_RE.findall(block):
