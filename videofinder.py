@@ -1364,6 +1364,79 @@ GITHUB_IP_BLOCKED_HOSTS = {
 }
 
 
+
+DEFAULT_SPEED_FILE = "downloadspeedbyserver.txt"
+
+
+def _normalize_server_host(url: str) -> str:
+    host = (urlparse(url or "").hostname or "").lower()
+    host = re.sub(r"^www\d*\.", "", host)
+    return host or "unknown"
+
+
+def _record_server_download_speed(
+    cand_url: str,
+    file_path: str | Path | None,
+    elapsed_sec: float,
+    speed_file: Path | None = None,
+) -> float | None:
+    """Measure end-to-end download speed (MiB/s) for a server and update downloadspeedbyserver.txt sorted high -> low."""
+    if not file_path or elapsed_sec <= 0:
+        return None
+    fp = Path(file_path)
+    if not fp.is_file():
+        return None
+    size_bytes = fp.stat().st_size
+    if size_bytes < 512 * 1024:
+        return None
+    speed_mib_s = round((size_bytes / (1024 * 1024)) / max(0.1, elapsed_sec), 2)
+    server = _normalize_server_host(cand_url)
+    out_path = speed_file or Path(__file__).with_name(DEFAULT_SPEED_FILE)
+
+    stats: dict[str, dict] = {}
+    if out_path.is_file():
+        for line in out_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if not s or s.startswith("#"):
+                continue
+            # Format: rank | server | avg MiB/s | best: X MiB/s | last: Y MiB/s | downloads: N
+            m = re.match(
+                r"^\d+\s*\|\s*([^|\s]+)\s*\|\s*([\d.]+)\s*MiB/s\s*\|\s*best:\s*([\d.]+)\s*MiB/s\s*\|\s*last:\s*([\d.]+)\s*MiB/s\s*\|\s*downloads:\s*(\d+)",
+                s,
+                re.I,
+            )
+            if m:
+                srv = m.group(1).strip().lower()
+                stats[srv] = {
+                    "avg": float(m.group(2)),
+                    "best": float(m.group(3)),
+                    "last": float(m.group(4)),
+                    "count": int(m.group(5)),
+                }
+
+    prev = stats.get(server)
+    if prev:
+        cnt = prev["count"] + 1
+        avg = round(((prev["avg"] * prev["count"]) + speed_mib_s) / cnt, 2)
+        best = round(max(prev["best"], speed_mib_s), 2)
+        stats[server] = {"avg": avg, "best": best, "last": speed_mib_s, "count": cnt}
+    else:
+        stats[server] = {"avg": speed_mib_s, "best": speed_mib_s, "last": speed_mib_s, "count": 1}
+
+    ranked = sorted(stats.items(), key=lambda kv: (kv[1]["avg"], kv[1]["best"]), reverse=True)
+    lines = [
+        "# Download Speed by Server (sorted high to low by average MiB/s)",
+        "# Format: rank | server | avg_speed | best_speed | last_speed | downloads",
+    ]
+    for rank_i, (srv, st) in enumerate(ranked, start=1):
+        lines.append(
+            f"{rank_i} | {srv} | {st['avg']:.2f} MiB/s | best: {st['best']:.2f} MiB/s | last: {st['last']:.2f} MiB/s | downloads: {st['count']}"
+        )
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"[+] Download speed [{server}]: {speed_mib_s:.2f} MiB/s -> updated {out_path.name} (rank high->low)", flush=True)
+    return speed_mib_s
+
+
 def _is_skipped_host(url: str, skip_hosts: set[str]) -> bool:
     host = (urlparse(url).netloc or "").lower()
     if host.startswith("www."):
@@ -1438,6 +1511,7 @@ def auto_download_best_match(
                 f"    {cand_url}",
                 flush=True,
             )
+            _dl_t0 = time.time()
             res = adult.download_video_result(
                 url=cand_url,
                 output_dir=output_dir,
@@ -1449,9 +1523,15 @@ def auto_download_best_match(
                 keep_warp=keep_warp,
                 connections=connections,
             )
+            _dl_elapsed = time.time() - _dl_t0
             attempts.append({"rank": rank, "url": cand_url, "ok": res["ok"], "error": res.get("error")})
             if res["ok"]:
                 final_file = res.get("filename")
+                if not test and final_file:
+                    try:
+                        _record_server_download_speed(cand_url, final_file, _dl_elapsed)
+                    except Exception as _spd_exc:
+                        print(f"[!] Could not record server download speed: {_spd_exc}", flush=True)
                 # Rename downloaded file to '[Studio] <Original Title> - <Models> (<upload_date>).mp4'
                 orig_title = (query.title if query and query.title else "") or str(rec.get("title") or "")
                 orig_date = (query.upload_date if query and query.upload_date else "") or str(rec.get("upload_date") or "")

@@ -1,0 +1,2 @@
+# Download Speed by Server (sorted high to low by average MiB/s)
+# Format: rank | server | avg_speed | best_speed | last_speed | downloads
