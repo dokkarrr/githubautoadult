@@ -1430,12 +1430,22 @@ def auto_download_best_match(
             attempts.append({"rank": rank, "url": cand_url, "ok": res["ok"], "error": res.get("error")})
             if res["ok"]:
                 final_file = res.get("filename")
-                # Rename downloaded file to exact original title + original upload date
+                # Rename downloaded file to '[Studio] <Original Title> - <Models> (<upload_date>).mp4'
                 orig_title = (query.title if query and query.title else "") or str(rec.get("title") or "")
                 orig_date = (query.upload_date if query and query.upload_date else "") or str(rec.get("upload_date") or "")
+                orig_studio = (query.studio if query and query.studio else "") or ""
+                orig_models = (query.models if query and query.models else None) or rec.get("models") or []
                 if final_file and orig_title:
                     try:
-                        final_file = str(adult.rename_downloaded_file(final_file, orig_title, orig_date))
+                        final_file = str(
+                            adult.rename_downloaded_file(
+                                final_file,
+                                orig_title,
+                                orig_date,
+                                studio=orig_studio,
+                                models=orig_models,
+                            )
+                        )
                     except Exception as ren_exc:
                         print(f"[!] Could not rename file: {ren_exc}", flush=True)
 

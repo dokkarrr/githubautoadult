@@ -1634,27 +1634,97 @@ def sanitize_filename(name: str, max_bytes: int = 140) -> str:
     return _smart_trim_utf8(cleaned, max_bytes=max_bytes)
 
 
-def build_exact_filename(title: str, upload_date: str = "", ext: str = ".mp4", max_total_bytes: int = 180) -> str:
-    """Format '<Original Title> (<upload_date>).mp4' guaranteed <= max_total_bytes UTF-8 bytes."""
+_STUDIO_DISPLAY_NAMES = {
+    "naughtyamerica": "Naughty America",
+    "brazzers": "Brazzers",
+    "vixen": "Vixen",
+    "blacked": "Blacked",
+    "blackedraw": "Blacked Raw",
+    "tushy": "Tushy",
+    "tushyraw": "Tushy Raw",
+    "deeper": "Deeper",
+    "slayed": "Slayed",
+    "milfy": "Milfy",
+    "wifey": "Wifey",
+    "bellesa": "Bellesa",
+    "bellesahouse": "Bellesa House",
+    "nubilefilms": "Nubile Films",
+    "nubilesporn": "Nubiles Porn",
+    "momsteachsex": "Moms Teach Sex",
+    "nfbusty": "NF Busty",
+    "girlsonlyporn": "Girls Only Porn",
+    "hotcrazymess": "Hot Crazy Mess",
+    "thatsitcomshow": "That Sitcom Show",
+    "realitykings": "Reality Kings",
+    "mofos": "Mofos",
+    "twistys": "Twistys",
+    "babes": "Babes",
+    "digitalplayground": "Digital Playground",
+    "fakehub": "FakeHub",
+    "sexyhub": "SexyHub",
+    "teamskeet": "TeamSkeet",
+}
+
+
+def build_exact_filename(
+    title: str,
+    upload_date: str = "",
+    ext: str = ".mp4",
+    max_total_bytes: int = 180,
+    studio: str = "",
+    models: list[str] | str = "",
+) -> str:
+    """Format '[Studio] <Original Title> - <Models> (<upload_date>).mp4' guaranteed <= max_total_bytes UTF-8 bytes."""
     if not ext.startswith("."):
         ext = "." + ext
-    d = sanitize_filename(upload_date, max_bytes=32) if upload_date else ""
-    date_part = f" ({d})" if d else ""
-    title_budget = max(32, max_total_bytes - len(date_part.encode("utf-8")) - len(ext.encode("utf-8")))
-    t = sanitize_filename(title, max_bytes=title_budget)
-    if d and d.lower() not in t.lower():
-        base = f"{t}{date_part}"
+    raw_st = (studio or "").strip()
+    st_pretty = _STUDIO_DISPLAY_NAMES.get(raw_st.lower(), raw_st)
+    st_clean = sanitize_filename(st_pretty, max_bytes=32) if st_pretty else ""
+
+    if isinstance(models, list):
+        mod_list = [str(m).strip() for m in models if str(m).strip()]
     else:
-        base = t
+        mod_list = [m.strip() for m in str(models or "").split(",") if m.strip()]
+
+    title_low = (title or "").lower()
+    missing_mods = [m for m in mod_list if m.lower() not in title_low]
+    mods_clean = sanitize_filename(", ".join(missing_mods[:4]), max_bytes=60) if missing_mods else ""
+
+    d = sanitize_filename(upload_date, max_bytes=32) if upload_date else ""
+    studio_prefix = f"[{st_clean}] " if (st_clean and st_clean.lower() not in title_low) else ""
+    models_part = f" - {mods_clean}" if mods_clean else ""
+    date_part = f" ({d})" if (d and d.lower() not in title_low) else ""
+
+    overhead = (
+        len(studio_prefix.encode("utf-8"))
+        + len(models_part.encode("utf-8"))
+        + len(date_part.encode("utf-8"))
+        + len(ext.encode("utf-8"))
+    )
+    title_budget = max(32, max_total_bytes - overhead)
+    t = sanitize_filename(title, max_bytes=title_budget)
+    base = f"{studio_prefix}{t}{models_part}{date_part}"
     return f"{base}{ext}"
 
 
-def rename_downloaded_file(current_path: str | Path, title: str, upload_date: str = "") -> Path:
-    """Rename a downloaded video to '<Original Title> (<upload_date>).<ext>'."""
+def rename_downloaded_file(
+    current_path: str | Path,
+    title: str,
+    upload_date: str = "",
+    studio: str = "",
+    models: list[str] | str = "",
+) -> Path:
+    """Rename a downloaded video to '[Studio] <Original Title> - <Models> (<upload_date>).<ext>'."""
     src = Path(current_path)
     if not src.is_file() or not title:
         return src
-    target_name = build_exact_filename(title, upload_date=upload_date, ext=src.suffix or ".mp4")
+    target_name = build_exact_filename(
+        title,
+        upload_date=upload_date,
+        ext=src.suffix or ".mp4",
+        studio=studio,
+        models=models,
+    )
     dst = src.with_name(target_name)
     if dst == src:
         return src
