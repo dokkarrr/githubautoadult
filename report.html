@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VOE Run Match Report &bull; Live Probabilities</title>
+  <title>5-Category Match Probability Report &bull; VOE Downloader</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     :root {
       --bg: #060911;
-      --panel: rgba(15, 22, 38, 0.84);
-      --panel2: rgba(22, 32, 54, 0.9);
-      --border: rgba(148, 163, 184, 0.15);
+      --panel: rgba(15, 22, 38, 0.86);
+      --panel2: rgba(20, 30, 52, 0.92);
+      --border: rgba(148, 163, 184, 0.16);
       --text: #f1f5f9;
       --muted: #94a3b8;
       --green: #10b981;
@@ -34,7 +34,7 @@
       min-height: 100vh;
       line-height: 1.5;
     }
-    .wrap { max-width: 1280px; margin: 0 auto; padding: 28px 20px 64px; }
+    .wrap { max-width: 1320px; margin: 0 auto; padding: 28px 20px 64px; }
     header {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
       gap: 16px; margin-bottom: 24px;
@@ -46,29 +46,26 @@
       display: grid; place-items: center; font-weight: 800; font-size: 20px; color: #fff;
       box-shadow: 0 8px 28px rgba(99, 102, 241, 0.4);
     }
-    h1 { font-size: 1.6rem; font-weight: 800; letter-spacing: -0.02em; }
-    .sub { color: var(--muted); font-size: 0.86rem; margin-top: 2px; }
+    h1 { font-size: 1.55rem; font-weight: 800; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); font-size: 0.85rem; margin-top: 2px; }
     .pill-live {
       display: inline-flex; align-items: center; gap: 8px;
       padding: 8px 14px; border-radius: 999px;
       background: var(--panel); border: 1px solid var(--border);
-      font-size: 0.8rem; color: var(--muted); backdrop-filter: blur(12px);
+      font-size: 0.8rem; color: var(--muted);
     }
     .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
 
-    /* KPI row */
-    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 22px; }
-    .kpi {
-      background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
-      padding: 18px 20px; backdrop-filter: blur(14px);
-    }
-    .kpi-label { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 700; }
-    .kpi-val { font-size: 1.9rem; font-weight: 800; margin-top: 4px; letter-spacing: -0.03em; }
+    /* KPIs */
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 22px; }
+    .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 16px 20px; }
+    .kpi-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 700; }
+    .kpi-val { font-size: 1.85rem; font-weight: 800; margin-top: 4px; }
     .kpi.green .kpi-val { color: var(--green); }
     .kpi.rose .kpi-val { color: var(--rose); }
     .kpi.cyan .kpi-val { color: var(--cyan); }
 
-    /* Toolbar */
+    /* Filter Bar */
     .toolbar {
       display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
       background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
@@ -86,130 +83,113 @@
       background: rgba(6, 9, 17, 0.7); border: 1px solid var(--border); color: var(--text);
       font-size: 0.86rem; outline: none;
     }
-    .search:focus { border-color: var(--cyan); }
 
     /* Scene Card */
-    .scene-card {
+    .scene {
       background: var(--panel); border: 1px solid var(--border); border-radius: 20px;
-      overflow: hidden; margin-bottom: 24px; backdrop-filter: blur(14px);
-      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+      overflow: hidden; margin-bottom: 26px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.38);
     }
-    .scene-card.matched { border-color: rgba(16, 185, 129, 0.35); }
-    .scene-card.unmatched { border-color: rgba(244, 63, 94, 0.35); }
+    .scene.matched { border-color: rgba(16, 185, 129, 0.38); }
+    .scene.unmatched { border-color: rgba(244, 63, 94, 0.38); }
 
-    .scene-head {
+    .scene-top {
       display: flex; gap: 20px; flex-wrap: wrap; padding: 20px;
       border-bottom: 1px solid var(--border);
     }
-    .scene-poster {
-      width: 260px; max-width: 100%; aspect-ratio: 16 / 9; border-radius: 12px;
-      overflow: hidden; background: #0f172a; flex-shrink: 0; position: relative;
+    .poster {
+      width: 250px; max-width: 100%; aspect-ratio: 16 / 9; border-radius: 12px;
+      overflow: hidden; background: #0f172a; flex-shrink: 0;
       display: flex; align-items: center; justify-content: center;
     }
-    .scene-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .scene-info { flex: 1; min-width: 260px; display: flex; flex-direction: column; gap: 10px; }
-    .status-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    .status-badge {
+    .poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .info { flex: 1; min-width: 260px; display: flex; flex-direction: column; gap: 10px; }
+    .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .st-badge {
       padding: 4px 11px; border-radius: 999px; font-size: 0.72rem; font-weight: 800;
       letter-spacing: 0.05em; text-transform: uppercase;
     }
-    .status-badge.matched { background: var(--green); color: #022c22; }
-    .status-badge.unmatched { background: var(--rose); color: #fff; }
-    .studio-badge {
-      padding: 4px 10px; border-radius: 999px; font-size: 0.74rem; font-weight: 700;
-      background: rgba(99, 102, 241, 0.2); color: #c7d2fe; border: 1px solid rgba(99, 102, 241, 0.35);
+    .st-badge.matched { background: var(--green); color: #022c22; }
+    .st-badge.unmatched { background: var(--rose); color: #fff; }
+    .studio-tag {
+      padding: 4px 10px; border-radius: 999px; font-size: 0.73rem; font-weight: 700;
+      background: rgba(99, 102, 241, 0.22); color: #c7d2fe; border: 1px solid rgba(99, 102, 241, 0.4);
       text-transform: uppercase;
     }
-    .scene-title { font-size: 1.18rem; font-weight: 800; color: var(--text); }
-    .meta-row { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.8rem; color: var(--muted); }
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-    .chip {
-      padding: 3px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 600;
-      background: rgba(6, 182, 212, 0.14); color: #67e8f9; border: 1px solid rgba(6, 182, 212, 0.28);
+    .json-best-pill {
+      padding: 4px 11px; border-radius: 999px; font-size: 0.74rem; font-weight: 800;
+      background: rgba(6, 182, 212, 0.18); color: #67e8f9; border: 1px solid rgba(6, 182, 212, 0.42);
     }
-
-    /* Download & VOE Result Banner */
-    .dl-banner {
-      margin-top: 4px; padding: 13px 15px; border-radius: 12px;
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-    }
-    .dl-banner.matched { background: var(--green-bg); border: 1px solid rgba(16, 185, 129, 0.35); }
-    .dl-banner.unmatched { background: var(--rose-bg); border: 1px solid rgba(244, 63, 94, 0.35); }
-    .dl-text { font-size: 0.85rem; }
-    .dl-text strong { color: #fff; }
-    .dl-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .scene-title { font-size: 1.16rem; font-weight: 800; }
+    .input-url { font-size: 0.78rem; color: var(--muted); word-break: break-all; }
+    .input-url a { color: #93c5fd; text-decoration: none; }
+    .input-url a:hover { text-decoration: underline; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
     .btn {
       display: inline-flex; align-items: center; gap: 6px; text-decoration: none;
       padding: 8px 13px; border-radius: 10px; font-size: 0.8rem; font-weight: 700;
       border: 1px solid var(--border); background: rgba(255,255,255,0.06); color: var(--text);
-      transition: all .15s ease;
     }
-    .btn:hover { transform: translateY(-1px); border-color: var(--cyan); }
     .btn.voe { background: linear-gradient(135deg, var(--green), var(--cyan)); border: none; color: #022c22; }
     .btn.primary { background: var(--indigo); border: none; color: #fff; }
 
-    /* Candidates / Probabilities Section */
-    .cands-wrap { padding: 16px 20px 20px; }
-    .cands-header {
-      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
-      margin-bottom: 12px;
+    /* 5-Category Match Probability Cards */
+    .cats-section { padding: 18px 20px; border-bottom: 1px solid var(--border); background: rgba(6, 9, 17, 0.35); }
+    .sec-title {
+      font-size: 0.78rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--muted); margin-bottom: 12px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
     }
-    .cands-title { font-size: 0.86rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
-    .toggle-btn {
-      background: rgba(255,255,255,0.06); border: 1px solid var(--border); color: var(--text);
-      padding: 5px 12px; border-radius: 8px; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+    .cats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+    .cat-box {
+      background: var(--panel2); border: 1px solid var(--border); border-radius: 14px;
+      padding: 13px 14px; display: flex; flex-direction: column; gap: 6px;
     }
-    .cand-list { display: flex; flex-direction: column; gap: 10px; }
-    .cand {
-      display: flex; gap: 14px; flex-wrap: wrap; align-items: center;
-      padding: 12px 14px; border-radius: 12px;
-      background: rgba(6, 9, 17, 0.55); border: 1px solid var(--border);
+    .cat-head { display: flex; justify-content: space-between; align-items: center; }
+    .cat-name { font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    .cat-pct { font-size: 1.05rem; font-weight: 800; }
+    .pct-hi { color: var(--green); }
+    .pct-mid { color: var(--amber); }
+    .pct-lo { color: var(--rose); }
+    .bar { height: 7px; border-radius: 999px; background: rgba(148, 163, 184, 0.16); overflow: hidden; }
+    .bar-in { height: 100%; border-radius: 999px; }
+    .bar-hi { background: linear-gradient(90deg, var(--green), var(--cyan)); }
+    .bar-mid { background: linear-gradient(90deg, var(--amber), #fbbf24); }
+    .bar-lo { background: linear-gradient(90deg, var(--rose), #fb7185); }
+    .cat-val { font-size: 0.75rem; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cat-val small { color: var(--muted); }
+    .thumb-pair { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+    .thumb-pair img { width: 64px; height: 36px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
+
+    /* All Matched .json Sites Comparison Table */
+    .table-section { padding: 16px 20px 20px; }
+    .table-wrap { overflow-x: auto; border-radius: 12px; border: 1px solid var(--border); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th {
+      text-align: left; padding: 11px 12px; font-size: 0.72rem; text-transform: uppercase;
+      letter-spacing: 0.06em; color: var(--muted); background: rgba(6, 9, 17, 0.75);
+      border-bottom: 1px solid var(--border); white-space: nowrap;
     }
-    .cand.winner {
-      background: rgba(16, 185, 129, 0.1); border-color: rgba(16, 185, 129, 0.55);
-      box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.25);
+    td { padding: 11px 12px; border-bottom: 1px solid rgba(148,163,184,0.09); vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    tr.best-row { background: rgba(16, 185, 129, 0.1); }
+    .site-cell { min-width: 210px; }
+    .json-name { font-weight: 800; color: #67e8f9; font-size: 0.82rem; }
+    .best-tag {
+      display: inline-block; margin-left: 6px; padding: 2px 7px; border-radius: 6px;
+      font-size: 0.66rem; font-weight: 800; background: var(--green); color: #022c22;
     }
-    .cand-rank {
-      width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0;
-      display: grid; place-items: center; font-weight: 800; font-size: 0.84rem;
-      background: rgba(255,255,255,0.07); color: var(--text);
-    }
-    .cand.winner .cand-rank { background: var(--green); color: #022c22; }
-    .cand-thumb {
-      width: 112px; height: 63px; border-radius: 8px; object-fit: cover;
-      background: #0f172a; flex-shrink: 0;
-    }
-    .cand-body { flex: 1; min-width: 220px; }
-    .cand-top { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 4px; }
-    .conf {
-      padding: 2px 8px; border-radius: 6px; font-size: 0.7rem; font-weight: 800; letter-spacing: 0.04em;
-    }
+    .row-title { font-size: 0.75rem; color: var(--muted); margin-top: 2px; max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row-title a { color: #cbd5e1; text-decoration: none; }
+    .row-title a:hover { color: var(--cyan); text-decoration: underline; }
+    .mini-cell { min-width: 92px; }
+    .mini-pct { font-weight: 700; font-size: 0.78rem; margin-bottom: 3px; }
+    .mini-bar { height: 5px; border-radius: 999px; background: rgba(148,163,184,0.16); overflow: hidden; }
+    .conf { padding: 3px 8px; border-radius: 6px; font-size: 0.7rem; font-weight: 800; }
     .conf-EXACT { background: rgba(16,185,129,0.22); color: #6ee7b7; }
     .conf-HIGH { background: rgba(59,130,246,0.24); color: #93c5fd; }
     .conf-MEDIUM { background: rgba(245,158,11,0.24); color: #fcd34d; }
     .conf-LOW { background: rgba(148,163,184,0.2); color: #cbd5e1; }
-    .site-pill {
-      padding: 2px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700;
-      background: rgba(99, 102, 241, 0.2); color: #c7d2fe;
-    }
-    .win-pill {
-      padding: 2px 8px; border-radius: 6px; font-size: 0.7rem; font-weight: 800;
-      background: var(--green); color: #022c22;
-    }
-    .cand-title { font-size: 0.88rem; font-weight: 600; color: var(--text); margin-bottom: 6px; }
-    .cand-title a { color: var(--text); text-decoration: none; }
-    .cand-title a:hover { color: var(--cyan); text-decoration: underline; }
-    .prob-bar-row { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
-    .prob-track { flex: 1; max-width: 240px; height: 6px; border-radius: 999px; background: rgba(148,163,184,0.16); overflow: hidden; }
-    .prob-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--indigo), var(--cyan), var(--green)); }
-    .score-num { font-size: 0.78rem; font-weight: 800; color: #e2e8f0; }
-    .bd-row { display: flex; flex-wrap: wrap; gap: 5px; }
-    .bd {
-      font-size: 0.7rem; padding: 2px 7px; border-radius: 6px;
-      background: rgba(255,255,255,0.05); color: var(--muted); border: 1px solid var(--border);
-    }
     .empty { text-align: center; padding: 60px 20px; color: var(--muted); }
-    footer { text-align: center; margin-top: 36px; color: var(--muted); font-size: 0.8rem; }
+    footer { text-align: center; margin-top: 32px; color: var(--muted); font-size: 0.8rem; }
     footer a { color: var(--cyan); text-decoration: none; }
   </style>
 </head>
@@ -217,45 +197,33 @@
   <div class="wrap">
     <header>
       <div class="brand">
-        <div class="logo">V</div>
+        <div class="logo">5C</div>
         <div>
-          <h1>VOE Run Match Report</h1>
-          <div class="sub">Current Run Only &mdash; Matched vs Unmatched URLs, All Candidate Site Probabilities &amp; VOE Downloads</div>
+          <h1>5-Category Match Probability Report</h1>
+          <div class="sub">Upload Date &bull; Models &bull; Duration &bull; Title &bull; Thumbnail &mdash; Best Matched .json Site &amp; VOE Status</div>
         </div>
       </div>
       <div class="pill-live">
         <span class="dot"></span>
-        <span>Run #52747685742 &bull; 2026-12-30 12:23 UTC</span>
+        <span>Run #52747685742 (naughtyamerica) &bull; 2026-12-30 12:28 UTC</span>
       </div>
     </header>
 
     <section class="kpis">
-      <div class="kpi">
-        <div class="kpi-label">This Run URLs</div>
-        <div class="kpi-val" id="kTotal">0</div>
-      </div>
-      <div class="kpi green">
-        <div class="kpi-label">Matched &amp; Uploaded to VOE</div>
-        <div class="kpi-val" id="kMatched">0</div>
-      </div>
-      <div class="kpi rose">
-        <div class="kpi-label">Unmatched / Failed</div>
-        <div class="kpi-val" id="kUnmatched">0</div>
-      </div>
-      <div class="kpi cyan">
-        <div class="kpi-label">Run Match Rate</div>
-        <div class="kpi-val" id="kRate">0%</div>
-      </div>
+      <div class="kpi"><div class="kpi-label">Run Input URLs</div><div class="kpi-val" id="kTotal">0</div></div>
+      <div class="kpi green"><div class="kpi-label">Matched &amp; VOE Uploaded</div><div class="kpi-val" id="kMatched">0</div></div>
+      <div class="kpi rose"><div class="kpi-label">Unmatched / Failed</div><div class="kpi-val" id="kUnmatched">0</div></div>
+      <div class="kpi cyan"><div class="kpi-label">Match Rate</div><div class="kpi-val" id="kRate">0%</div></div>
     </section>
 
     <section class="toolbar">
       <button class="tab active" data-st="all">All (<span id="tAll">0</span>)</button>
-      <button class="tab green" data-st="matched">Matched &amp; VOE (<span id="tMatched">0</span>)</button>
+      <button class="tab green" data-st="matched">Matched (<span id="tMatched">0</span>)</button>
       <button class="tab rose" data-st="unmatched">Unmatched (<span id="tUnmatched">0</span>)</button>
-      <input id="searchBox" class="search" type="search" placeholder="Filter by title, model, studio, matched site..." />
+      <input id="searchBox" class="search" type="search" placeholder="Search input URL, title, models, or .json site..." />
     </section>
 
-    <main id="scenesRoot"></main>
+    <main id="root"></main>
 
     <footer>
       Auto-generated after each run by <a href="https://github.com/dokkarrr/githubautoadult" target="_blank" rel="noopener">dokkarrr/githubautoadult</a>
@@ -263,141 +231,166 @@
   </div>
 
   <script>
-    const ITEMS = [{"url": "https://www.naughtyamerica.com/scene/professor-mia-james-has-the-cure-for-a-distracted-student-panties-to-the-side-34197", "studio": "naughtyamerica", "title": "Mia James & Arin Jones in My First Sex Teacher", "models": ["Mia James", "Arin Jones"], "date": "Dec 29, 2026", "duration": "34:00", "image": "https://images3.naughtycdn.com/cms/nacmscontent/v1/scenes/mfst/miaarin/scene/horizontal/760x507c.webp", "status": "matched", "download_status": "DOWNLOADED", "match_site": "www9.pornhd3x.tv", "match_url": "https://www9.pornhd3x.tv/movies/my-first-sex-teacher-naughtyamerica-professor-mia-james-has-the-cure-for-a-distracted-student-panties-to-the-side-29-12-2026", "match_score": 158.13, "match_confidence": "EXACT", "voe_watch_url": "https://voe.sx/sihsaenivnlr", "voe_embed_url": "https://voe.sx/e/sihsaenivnlr", "voe_speed_mib_s": 15.63, "total_scanned": 3403022, "elapsed_sec": 17.74, "unique_candidates": 65, "attempts": [{"rank": 1, "url": "https://www9.pornhd3x.tv/movies/my-first-sex-teacher-naughtyamerica-professor-mia-james-has-the-cure-for-a-distracted-student-panties-to-the-side-29-12-2026", "ok": true, "error": null}], "reason": "Matched on www9.pornhd3x.tv (score 158.13) — Downloaded & Uploaded to VOE", "candidates": [{"rank": 1, "score": 158.13, "pct": 98.8, "confidence": "EXACT", "host": "pornhd3x.tv", "source_file": "pornhd3x.tv.json", "title": "My First Sex Teacher / Naughtyamerica Professor Mia James has the cure for a distracted student: panties to the side / 29.12.2026", "url": "https://www9.pornhd3x.tv/movies/my-first-sex-teacher-naughtyamerica-professor-mia-james-has-the-cure-for-a-distracted-student-panties-to-the-side-29-12-2026", "upload_date": "29 dec 2026", "duration": "34:44", "models": ["Mia James"], "thumbnail": "https://www9.pornhd3x.tv/Cms_Data/Contents/admin/Media/images/my-first-sex-teacher-naughtyamerica-professor-mia-james-has-the-cure-for-a-distracted-student-panties-to-the-side-29-12-2026.jpg", "breakdown": {"models": 28.0, "date": 30.0, "duration": 30.0, "scene_id": 0.0, "subsite": 17.0, "title": 28.13, "image": 25.0}, "selected": true}, {"rank": 2, "score": 145.46, "pct": 90.9, "confidence": "EXACT", "host": "fpo.xxx", "source_file": "fpo1.json", "title": "Mia James - My First Sex Teacher Helping With my Grades", "url": "https://www.fpo.xxx/video/1392151/mia-james-my-first-sex-teacher-helping-with-my-grades/", "upload_date": "29 dec 2026", "duration": "34:44", "models": ["Mia James"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/1392000/1392151/preview.jpg", "breakdown": {"models": 28.0, "date": 30.0, "duration": 30.0, "scene_id": 0.0, "subsite": 12.0, "title": 20.66, "image": 24.8}, "selected": false}, {"rank": 3, "score": 134.37, "pct": 84.0, "confidence": "EXACT", "host": "fpo.xxx", "source_file": "fpo1.json", "title": "Mia James - My First Sex Teacher Helping With my Grades (29/12/26)", "url": "https://www.fpo.xxx/video/1392058/mia-james-my-first-sex-teacher-helping-with-my-grades-29-12-26/", "upload_date": "29 dec 2026", "duration": "34:44", "models": ["Mia James"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/1392000/1392058/preview.jpg", "breakdown": {"models": 28.0, "date": 30.0, "duration": 30.0, "scene_id": 0.0, "subsite": 12.0, "title": 20.24, "image": 14.13}, "selected": false}, {"rank": 4, "score": 133.47, "pct": 83.4, "confidence": "EXACT", "host": "watchporn.to", "source_file": "watchporn.to.json", "title": "Professor Mia James has the cure for a distracted student panties to the side", "url": "https://watchporn.to/video/178435/professor-mia-james-has-the-cure-for-a-distracted-student-panties-to-the-side/", "upload_date": "29 dec 2026", "duration": "34:29", "models": ["Mia James"], "thumbnail": "https://watchporn.to/contents/videos_screenshots/178000/178435/preview.jpg", "breakdown": {"models": 28.0, "date": 30.0, "duration": 30.0, "scene_id": 0.0, "subsite": 0.0, "title": 30.0, "image": 15.47}, "selected": false}, {"rank": 5, "score": 112.27, "pct": 70.2, "confidence": "EXACT", "host": "xxvideoss.org", "source_file": "xxvideoss.org.json", "title": "Mia James – Professor Mia James has the cure for a distracted student: panties to the side", "url": "https://xxvideoss.org/mia-james-professor-mia-james-has-the-cure-for-a-distracted-student-panties-to-the-side/", "upload_date": "29 dec 2026", "duration": "", "models": ["Mia James"], "thumbnail": "https://xxvideoss.org/wp-content/uploads/2026/12/Mia-James-Professor-Mia-James-has-the-cure-for-a-distracted-student-panties-to-the-side.webp", "breakdown": {"models": 28.0, "date": 30.0, "duration": 0.0, "scene_id": 0.0, "subsite": 0.0, "title": 29.51, "image": 24.76}, "selected": false}, {"rank": 6, "score": 87.07, "pct": 54.4, "confidence": "HIGH", "host": "fpo.xxx", "source_file": "fpo2.json", "title": "Super Milf Mia James", "url": "https://www.fpo.xxx/video/1127881/fpo-super-milf-mia-james/", "upload_date": "24 dec 2026", "duration": "34:11", "models": ["Mia James"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/1127000/1127881/preview.jpg", "breakdown": {"models": 28.0, "date": 8.0, "duration": 30.0, "scene_id": 0.0, "subsite": 0.0, "title": 8.54, "image": 12.53}, "selected": false}, {"rank": 7, "score": 64.22, "pct": 40.1, "confidence": "MEDIUM", "host": "4kporno.xxx", "source_file": "4kporno.xxx.json", "title": "[Milfty] - She Won't Touch Him While I'm Around? Then I Will - Bunny Madison - Arin Jones - Bree Sky", "url": "https://www.4kporno.xxx/videos/93824203/she-wont-touch-him-while-im-around-then-i-will/", "upload_date": "21 dec 2026", "duration": "33:03", "models": ["Bunny Madison", "Arin Jones", "Bree Sky"], "thumbnail": "https://img.4kporno.xxx/93824000/93824203/medium@2x/1.jpg", "breakdown": {"models": 12.5, "date": 0.0, "duration": 30.0, "scene_id": 0.0, "subsite": 0.0, "title": 8.81, "image": 12.91}, "selected": false}, {"rank": 8, "score": 64.22, "pct": 40.1, "confidence": "MEDIUM", "host": "freepornvideos.xxx", "source_file": "freepornvideos.xxx.json", "title": "[Milfty] - She Won't Touch Him While I'm Around? Then I Will - Bunny Madison - Arin Jones - Bree Sky", "url": "https://www.freepornvideos.xxx/videos/93824203/she-wont-touch-him-while-im-around-then-i-will/", "upload_date": "21 dec 2026", "duration": "33:03", "models": ["Bunny Madison", "Arin Jones", "Bree Sky"], "thumbnail": "https://img.freepornvideos.xxx/93824000/93824203/medium@2x/1.jpg", "breakdown": {"models": 12.5, "date": 0.0, "duration": 30.0, "scene_id": 0.0, "subsite": 0.0, "title": 8.81, "image": 12.91}, "selected": false}, {"rank": 9, "score": 63.46, "pct": 39.7, "confidence": "MEDIUM", "host": "fpo.xxx", "source_file": "fpo1.json", "title": "Pussy First Timers", "url": "https://www.fpo.xxx/video/631417/0-5-pussy-first-timers/", "upload_date": "24 dec 2026", "duration": "33:07", "models": ["Kenna James"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/631000/631417/preview.jpg", "breakdown": {"models": 0.0, "date": 8.0, "duration": 30.0, "scene_id": 0.0, "subsite": 0.0, "title": 9.64, "image": 15.82}, "selected": false}, {"rank": 10, "score": 63.25, "pct": 39.5, "confidence": "MEDIUM", "host": "fpo.xxx", "source_file": "fpo1.json", "title": "Sata Jones - It's All About Sex rq", "url": "https://www.fpo.xxx/video/865266/sata-jones-it-s-all-about-sex-rq/", "upload_date": "24 dec 2026", "duration": "34:13", "models": ["Sata Jones"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/865000/865266/preview.jpg", "breakdown": {"models": 0.0, "date": 8.0, "duration": 30.0, "scene_id": 0.0, "subsite": 0.0, "title": 10.29, "image": 14.96}, "selected": false}, {"rank": 11, "score": 62.54, "pct": 39.1, "confidence": "MEDIUM", "host": "fpo.xxx", "source_file": "fpo2.json", "title": "Mia River - Her First BBC Experience (8/3/26)", "url": "https://www.fpo.xxx/video/1117831/mia-river-her-first-bbc-experience-8-3-26/", "upload_date": "24 dec 2026", "duration": "34:08", "models": ["Mia River"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/1117000/1117831/preview.jpg", "breakdown": {"models": 0.0, "date": 8.0, "duration": 30.0, "scene_id": 0.0, "subsite": 0.0, "title": 9.86, "image": 14.68}, "selected": false}, {"rank": 12, "score": 62.49, "pct": 39.1, "confidence": "MEDIUM", "host": "fpo.xxx", "source_file": "fpo1.json", "title": "❗babe sexy - Threesome Sextape With Erin porn sexy❗", "url": "https://www.fpo.xxx/video/872705/0810xxnx-hot-sex-xx-xxxx-anbabe-sexy-threesome-sextape-with-erin-mia-sexy/", "upload_date": "24 dec 2026", "duration": "35:00", "models": [], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/872000/872705/preview.jpg", "breakdown": {"models": 0.0, "date": 8.0, "duration": 30.0, "scene_id": 0.0, "subsite": 0.0, "title": 9.1, "image": 15.39}, "selected": false}, {"rank": 13, "score": 62.07, "pct": 38.8, "confidence": "MEDIUM", "host": "fpo.xxx", "source_file": "fpo1.json", "title": "Julia James - Sex Cup Pong (20.03.2025) rq", "url": "https://www.fpo.xxx/video/872654/6mx-julia-james-sex-cup-pong-203-202rq/", "upload_date": "24 dec 2026", "duration": "33:34", "models": [], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/872000/872654/preview.jpg", "breakdown": {"models": 0.0, "date": 8.0, "duration": 30.0, "scene_id": 0.0, "subsite": 0.0, "title": 9.21, "image": 14.86}, "selected": false}, {"rank": 14, "score": 61.91, "pct": 38.7, "confidence": "MEDIUM", "host": "fpo.xxx", "source_file": "fpo2.json", "title": "Sex with realtor Jesse Jones, Paige Owens", "url": "https://www.fpo.xxx/video/141517/0-5-sex-with-realtor-jesse-jones-paige-owens/", "upload_date": "24 dec 2026", "duration": "33:56", "models": ["CHAD WHITE", "JESSE PONY"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/141000/141517/preview.jpg", "breakdown": {"models": 0.0, "date": 8.0, "duration": 30.0, "scene_id": 0.0, "subsite": 0.0, "title": 9.33, "image": 14.58}, "selected": false}, {"rank": 15, "score": 61.79, "pct": 38.6, "confidence": "MEDIUM", "host": "fpo.xxx", "source_file": "fpo1.json", "title": "Sex Clinic Treatment 9 - Episode 3 – Sаta Jᴏnes", "url": "https://www.fpo.xxx/video/886881/sex-clinic-treatment-9-episode-3-sata-jones/", "upload_date": "24 dec 2026", "duration": "35:00", "models": ["Sata Jones"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/886000/886881/preview.jpg", "breakdown": {"models": 0.0, "date": 8.0, "duration": 30.0, "scene_id": 0.0, "subsite": 0.0, "title": 9.22, "image": 14.57}, "selected": false}, {"rank": 16, "score": 61.66, "pct": 38.5, "confidence": "MEDIUM", "host": "fpo.xxx", "source_file": "fpo1.json", "title": "Michele - My first BBC", "url": "https://www.fpo.xxx/video/852783/michele-my-first-bbc/", "upload_date": "24 dec 2026", "duration": "33:05", "models": ["Michele James"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/852000/852783/preview.jpg", "breakdown": {"models": 0.0, "date": 8.0, "duration": 30.0, "scene_id": 0.0, "subsite": 0.0, "title": 10.04, "image": 13.62}, "selected": false}, {"rank": 17, "score": 59.97, "pct": 37.5, "confidence": "MEDIUM", "host": "fpo.xxx", "source_file": "fpo1.json", "title": "Tasha xxx - Tasha xxx Invites James Deen Over For Some Anal Sex", "url": "https://www.fpo.xxx/video/555260/freex-xl-0-5-tasha-xxx-tasha-xxx-invites-james-deen-over-for-some-anal-sex-1wrx/", "upload_date": "24 dec 2026", "duration": "33:27", "models": ["Tasha Reign", "James Deen"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/555000/555260/preview.jpg", "breakdown": {"models": 0.0, "date": 8.0, "duration": 30.0, "scene_id": 0.0, "subsite": 0.0, "title": 9.33, "image": 12.64}, "selected": false}, {"rank": 18, "score": 59.85, "pct": 37.4, "confidence": "MEDIUM", "host": "fpo.xxx", "source_file": "fpo1.json", "title": "Scarlett Jones - Rocco's Sex Clinic Treatment #12 - Scene 2", "url": "https://www.fpo.xxx/video/726776/0-scarlett-jones-rocco-s-sex-clinic-treatment-12-scene-2/", "upload_date": "24 dec 2026", "duration": "34:52", "models": ["Scarlett Jones"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/726000/726776/preview.jpg", "breakdown": {"models": 0.0, "date": 8.0, "duration": 30.0, "scene_id": 0.0, "subsite": 0.0, "title": 9.88, "image": 11.97}, "selected": false}, {"rank": 19, "score": 58.99, "pct": 36.9, "confidence": "MEDIUM", "host": "fpo.xxx", "source_file": "fpo2.json", "title": "Julia James - Hungry For Some Nasty DP Sex (8/5/26)", "url": "https://www.fpo.xxx/video/1171053/julia-james-hungry-for-some-nasty-dp-sex-8-5-26/", "upload_date": "24 dec 2026", "duration": "33:02", "models": [], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/1171000/1171053/preview.jpg", "breakdown": {"models": 0.0, "date": 8.0, "duration": 30.0, "scene_id": 0.0, "subsite": 0.0, "title": 9.98, "image": 11.01}, "selected": false}, {"rank": 20, "score": 58.39, "pct": 36.5, "confidence": "MEDIUM", "host": "fpo.xxx", "source_file": "fpo2.json", "title": "Horny Stepmom Gives Me My First Homeschool Lesson – Andі Jаmes", "url": "https://www.fpo.xxx/video/1144821/horny-stepmom-gives-me-my-first-homeschool-lesson-andi-james/", "upload_date": "24 dec 2026", "duration": "33:54", "models": [], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/1144000/1144821/preview.jpg", "breakdown": {"models": 0.0, "date": 8.0, "duration": 30.0, "scene_id": 0.0, "subsite": 0.0, "title": 9.39, "image": 11.0}, "selected": false}], "updated_at": "2026-12-30T12:23:33Z"}];
-    let filterStatus = "all";
-    let searchQ = "";
+    const ITEMS = [{"url": "https://www.naughtyamerica.com/scene/professor-mia-james-has-the-cure-for-a-distracted-student-panties-to-the-side-34197", "studio": "naughtyamerica", "title": "Mia James & Arin Jones in My First Sex Teacher", "models": ["Mia James", "Arin Jones"], "date": "Dec 29, 2026", "duration": "34:00", "image": "https://images3.naughtycdn.com/cms/nacmscontent/v1/scenes/mfst/miaarin/scene/horizontal/760x507c.webp", "status": "matched", "best_json": "pornhd3x.tv.json", "best_site": "pornhd3x.tv", "best_match": {"rank": 1, "score": 158.13, "confidence": "EXACT", "source_file": "pornhd3x.tv.json", "host": "pornhd3x.tv", "title": "My First Sex Teacher / Naughtyamerica Professor Mia James has the cure for a distracted student: panties to the side / 29.12.2026", "url": "https://www9.pornhd3x.tv/movies/my-first-sex-teacher-naughtyamerica-professor-mia-james-has-the-cure-for-a-distracted-student-panties-to-the-side-29-12-2026", "upload_date": "29 dec 2026", "duration": "34:44", "models": ["Mia James"], "thumbnail": "https://www9.pornhd3x.tv/Cms_Data/Contents/admin/Media/images/my-first-sex-teacher-naughtyamerica-professor-mia-james-has-the-cure-for-a-distracted-student-panties-to-the-side-29-12-2026.jpg", "selected": true, "cats": {"date": 100.0, "models": 80.0, "duration": 100.0, "title": 93.8, "thumbnail": 100.0, "overall": 94.8}}, "match_url": "https://www9.pornhd3x.tv/movies/my-first-sex-teacher-naughtyamerica-professor-mia-james-has-the-cure-for-a-distracted-student-panties-to-the-side-29-12-2026", "voe_watch_url": "https://voe.sx/sihsaenivnlr", "voe_speed_mib_s": 15.63, "total_scanned": 3403022, "elapsed_sec": 17.74, "unique_candidates": 65, "reason": "", "candidates": [{"rank": 1, "score": 158.13, "confidence": "EXACT", "source_file": "pornhd3x.tv.json", "host": "pornhd3x.tv", "title": "My First Sex Teacher / Naughtyamerica Professor Mia James has the cure for a distracted student: panties to the side / 29.12.2026", "url": "https://www9.pornhd3x.tv/movies/my-first-sex-teacher-naughtyamerica-professor-mia-james-has-the-cure-for-a-distracted-student-panties-to-the-side-29-12-2026", "upload_date": "29 dec 2026", "duration": "34:44", "models": ["Mia James"], "thumbnail": "https://www9.pornhd3x.tv/Cms_Data/Contents/admin/Media/images/my-first-sex-teacher-naughtyamerica-professor-mia-james-has-the-cure-for-a-distracted-student-panties-to-the-side-29-12-2026.jpg", "selected": true, "cats": {"date": 100.0, "models": 80.0, "duration": 100.0, "title": 93.8, "thumbnail": 100.0, "overall": 94.8}}, {"rank": 2, "score": 145.46, "confidence": "EXACT", "source_file": "fpo1.json", "host": "fpo.xxx", "title": "Mia James - My First Sex Teacher Helping With my Grades", "url": "https://www.fpo.xxx/video/1392151/mia-james-my-first-sex-teacher-helping-with-my-grades/", "upload_date": "29 dec 2026", "duration": "34:44", "models": ["Mia James"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/1392000/1392151/preview.jpg", "selected": false, "cats": {"date": 100.0, "models": 80.0, "duration": 100.0, "title": 68.9, "thumbnail": 99.2, "overall": 89.6}}, {"rank": 3, "score": 134.37, "confidence": "EXACT", "source_file": "fpo1.json", "host": "fpo.xxx", "title": "Mia James - My First Sex Teacher Helping With my Grades (29/12/26)", "url": "https://www.fpo.xxx/video/1392058/mia-james-my-first-sex-teacher-helping-with-my-grades-29-12-26/", "upload_date": "29 dec 2026", "duration": "34:44", "models": ["Mia James"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/1392000/1392058/preview.jpg", "selected": false, "cats": {"date": 100.0, "models": 80.0, "duration": 100.0, "title": 67.5, "thumbnail": 56.5, "overall": 80.8}}, {"rank": 4, "score": 133.47, "confidence": "EXACT", "source_file": "watchporn.to.json", "host": "watchporn.to", "title": "Professor Mia James has the cure for a distracted student panties to the side", "url": "https://watchporn.to/video/178435/professor-mia-james-has-the-cure-for-a-distracted-student-panties-to-the-side/", "upload_date": "29 dec 2026", "duration": "34:29", "models": ["Mia James"], "thumbnail": "https://watchporn.to/contents/videos_screenshots/178000/178435/preview.jpg", "selected": false, "cats": {"date": 100.0, "models": 80.0, "duration": 100.0, "title": 100.0, "thumbnail": 61.9, "overall": 88.4}}, {"rank": 5, "score": 112.27, "confidence": "EXACT", "source_file": "xxvideoss.org.json", "host": "xxvideoss.org", "title": "Mia James – Professor Mia James has the cure for a distracted student: panties to the side", "url": "https://xxvideoss.org/mia-james-professor-mia-james-has-the-cure-for-a-distracted-student-panties-to-the-side/", "upload_date": "29 dec 2026", "duration": "", "models": ["Mia James"], "thumbnail": "https://xxvideoss.org/wp-content/uploads/2026/12/Mia-James-Professor-Mia-James-has-the-cure-for-a-distracted-student-panties-to-the-side.webp", "selected": false, "cats": {"date": 100.0, "models": 80.0, "duration": 0.0, "title": 98.4, "thumbnail": 99.0, "overall": 75.5}}, {"rank": 6, "score": 87.07, "confidence": "HIGH", "source_file": "fpo2.json", "host": "fpo.xxx", "title": "Super Milf Mia James", "url": "https://www.fpo.xxx/video/1127881/fpo-super-milf-mia-james/", "upload_date": "24 dec 2026", "duration": "34:11", "models": ["Mia James"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/1127000/1127881/preview.jpg", "selected": false, "cats": {"date": 26.7, "models": 80.0, "duration": 100.0, "title": 28.5, "thumbnail": 50.1, "overall": 57.1}}, {"rank": 7, "score": 64.22, "confidence": "MEDIUM", "source_file": "4kporno.xxx.json", "host": "4kporno.xxx", "title": "[Milfty] - She Won't Touch Him While I'm Around? Then I Will - Bunny Madison - Arin Jones - Bree Sky", "url": "https://www.4kporno.xxx/videos/93824203/she-wont-touch-him-while-im-around-then-i-will/", "upload_date": "21 dec 2026", "duration": "33:03", "models": ["Bunny Madison", "Arin Jones", "Bree Sky"], "thumbnail": "https://img.4kporno.xxx/93824000/93824203/medium@2x/1.jpg", "selected": false, "cats": {"date": 0.0, "models": 35.7, "duration": 100.0, "title": 29.4, "thumbnail": 51.6, "overall": 43.3}}, {"rank": 8, "score": 64.22, "confidence": "MEDIUM", "source_file": "freepornvideos.xxx.json", "host": "freepornvideos.xxx", "title": "[Milfty] - She Won't Touch Him While I'm Around? Then I Will - Bunny Madison - Arin Jones - Bree Sky", "url": "https://www.freepornvideos.xxx/videos/93824203/she-wont-touch-him-while-im-around-then-i-will/", "upload_date": "21 dec 2026", "duration": "33:03", "models": ["Bunny Madison", "Arin Jones", "Bree Sky"], "thumbnail": "https://img.freepornvideos.xxx/93824000/93824203/medium@2x/1.jpg", "selected": false, "cats": {"date": 0.0, "models": 35.7, "duration": 100.0, "title": 29.4, "thumbnail": 51.6, "overall": 43.3}}, {"rank": 9, "score": 63.46, "confidence": "MEDIUM", "source_file": "fpo1.json", "host": "fpo.xxx", "title": "Pussy First Timers", "url": "https://www.fpo.xxx/video/631417/0-5-pussy-first-timers/", "upload_date": "24 dec 2026", "duration": "33:07", "models": ["Kenna James"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/631000/631417/preview.jpg", "selected": false, "cats": {"date": 26.7, "models": 0.0, "duration": 100.0, "title": 32.1, "thumbnail": 63.3, "overall": 44.4}}, {"rank": 10, "score": 63.25, "confidence": "MEDIUM", "source_file": "fpo1.json", "host": "fpo.xxx", "title": "Sata Jones - It's All About Sex rq", "url": "https://www.fpo.xxx/video/865266/sata-jones-it-s-all-about-sex-rq/", "upload_date": "24 dec 2026", "duration": "34:13", "models": ["Sata Jones"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/865000/865266/preview.jpg", "selected": false, "cats": {"date": 26.7, "models": 0.0, "duration": 100.0, "title": 34.3, "thumbnail": 59.8, "overall": 44.2}}, {"rank": 11, "score": 62.54, "confidence": "MEDIUM", "source_file": "fpo2.json", "host": "fpo.xxx", "title": "Mia River - Her First BBC Experience (8/3/26)", "url": "https://www.fpo.xxx/video/1117831/mia-river-her-first-bbc-experience-8-3-26/", "upload_date": "24 dec 2026", "duration": "34:08", "models": ["Mia River"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/1117000/1117831/preview.jpg", "selected": false, "cats": {"date": 26.7, "models": 0.0, "duration": 100.0, "title": 32.9, "thumbnail": 58.7, "overall": 43.7}}, {"rank": 12, "score": 62.49, "confidence": "MEDIUM", "source_file": "fpo1.json", "host": "fpo.xxx", "title": "❗babe sexy - Threesome Sextape With Erin porn sexy❗", "url": "https://www.fpo.xxx/video/872705/0810xxnx-hot-sex-xx-xxxx-anbabe-sexy-threesome-sextape-with-erin-mia-sexy/", "upload_date": "24 dec 2026", "duration": "35:00", "models": [], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/872000/872705/preview.jpg", "selected": false, "cats": {"date": 26.7, "models": 0.0, "duration": 100.0, "title": 30.3, "thumbnail": 61.6, "overall": 43.7}}, {"rank": 13, "score": 62.07, "confidence": "MEDIUM", "source_file": "fpo1.json", "host": "fpo.xxx", "title": "Julia James - Sex Cup Pong (20.03.2025) rq", "url": "https://www.fpo.xxx/video/872654/6mx-julia-james-sex-cup-pong-203-202rq/", "upload_date": "24 dec 2026", "duration": "33:34", "models": [], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/872000/872654/preview.jpg", "selected": false, "cats": {"date": 26.7, "models": 0.0, "duration": 100.0, "title": 30.7, "thumbnail": 59.4, "overall": 43.4}}, {"rank": 14, "score": 61.91, "confidence": "MEDIUM", "source_file": "fpo2.json", "host": "fpo.xxx", "title": "Sex with realtor Jesse Jones, Paige Owens", "url": "https://www.fpo.xxx/video/141517/0-5-sex-with-realtor-jesse-jones-paige-owens/", "upload_date": "24 dec 2026", "duration": "33:56", "models": ["CHAD WHITE", "JESSE PONY"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/141000/141517/preview.jpg", "selected": false, "cats": {"date": 26.7, "models": 0.0, "duration": 100.0, "title": 31.1, "thumbnail": 58.3, "overall": 43.2}}, {"rank": 15, "score": 61.79, "confidence": "MEDIUM", "source_file": "fpo1.json", "host": "fpo.xxx", "title": "Sex Clinic Treatment 9 - Episode 3 – Sаta Jᴏnes", "url": "https://www.fpo.xxx/video/886881/sex-clinic-treatment-9-episode-3-sata-jones/", "upload_date": "24 dec 2026", "duration": "35:00", "models": ["Sata Jones"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/886000/886881/preview.jpg", "selected": false, "cats": {"date": 26.7, "models": 0.0, "duration": 100.0, "title": 30.7, "thumbnail": 58.3, "overall": 43.1}}, {"rank": 16, "score": 61.66, "confidence": "MEDIUM", "source_file": "fpo1.json", "host": "fpo.xxx", "title": "Michele - My first BBC", "url": "https://www.fpo.xxx/video/852783/michele-my-first-bbc/", "upload_date": "24 dec 2026", "duration": "33:05", "models": ["Michele James"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/852000/852783/preview.jpg", "selected": false, "cats": {"date": 26.7, "models": 0.0, "duration": 100.0, "title": 33.5, "thumbnail": 54.5, "overall": 42.9}}, {"rank": 17, "score": 59.97, "confidence": "MEDIUM", "source_file": "fpo1.json", "host": "fpo.xxx", "title": "Tasha xxx - Tasha xxx Invites James Deen Over For Some Anal Sex", "url": "https://www.fpo.xxx/video/555260/freex-xl-0-5-tasha-xxx-tasha-xxx-invites-james-deen-over-for-some-anal-sex-1wrx/", "upload_date": "24 dec 2026", "duration": "33:27", "models": ["Tasha Reign", "James Deen"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/555000/555260/preview.jpg", "selected": false, "cats": {"date": 26.7, "models": 0.0, "duration": 100.0, "title": 31.1, "thumbnail": 50.6, "overall": 41.7}}, {"rank": 18, "score": 59.85, "confidence": "MEDIUM", "source_file": "fpo1.json", "host": "fpo.xxx", "title": "Scarlett Jones - Rocco's Sex Clinic Treatment #12 - Scene 2", "url": "https://www.fpo.xxx/video/726776/0-scarlett-jones-rocco-s-sex-clinic-treatment-12-scene-2/", "upload_date": "24 dec 2026", "duration": "34:52", "models": ["Scarlett Jones"], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/726000/726776/preview.jpg", "selected": false, "cats": {"date": 26.7, "models": 0.0, "duration": 100.0, "title": 32.9, "thumbnail": 47.9, "overall": 41.5}}, {"rank": 19, "score": 58.99, "confidence": "MEDIUM", "source_file": "fpo2.json", "host": "fpo.xxx", "title": "Julia James - Hungry For Some Nasty DP Sex (8/5/26)", "url": "https://www.fpo.xxx/video/1171053/julia-james-hungry-for-some-nasty-dp-sex-8-5-26/", "upload_date": "24 dec 2026", "duration": "33:02", "models": [], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/1171000/1171053/preview.jpg", "selected": false, "cats": {"date": 26.7, "models": 0.0, "duration": 100.0, "title": 33.3, "thumbnail": 44.0, "overall": 40.8}}, {"rank": 20, "score": 58.39, "confidence": "MEDIUM", "source_file": "fpo2.json", "host": "fpo.xxx", "title": "Horny Stepmom Gives Me My First Homeschool Lesson – Andі Jаmes", "url": "https://www.fpo.xxx/video/1144821/horny-stepmom-gives-me-my-first-homeschool-lesson-andi-james/", "upload_date": "24 dec 2026", "duration": "33:54", "models": [], "thumbnail": "https://www.fpo.xxx/contents/videos_screenshots/1144000/1144821/preview.jpg", "selected": false, "cats": {"date": 26.7, "models": 0.0, "duration": 100.0, "title": 31.3, "thumbnail": 44.0, "overall": 40.4}}], "updated_at": "2026-12-30T12:28:08Z"}];
+    let filterSt = "all", q = "";
 
     function esc(s) {
       return String(s || "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
+    function pctCls(p) { return p >= 75 ? "hi" : p >= 40 ? "mid" : "lo"; }
 
-    function initKpis() {
-      const total = ITEMS.length;
-      const matched = ITEMS.filter(x => x.status === "matched").length;
-      const unmatched = total - matched;
-      const rate = total ? ((matched / total) * 100).toFixed(1) : "0.0";
-      document.getElementById("kTotal").textContent = total;
-      document.getElementById("kMatched").textContent = matched;
-      document.getElementById("kUnmatched").textContent = unmatched;
-      document.getElementById("kRate").textContent = rate + "%";
-      document.getElementById("tAll").textContent = total;
-      document.getElementById("tMatched").textContent = matched;
-      document.getElementById("tUnmatched").textContent = unmatched;
+    function miniBar(p) {
+      const c = pctCls(p);
+      return `<div class="mini-pct pct-${c}">${p}%</div><div class="mini-bar"><div class="bar-in bar-${c}" style="width:${p}%"></div></div>`;
     }
 
-    function renderCandidate(c) {
-      const bd = c.breakdown || {};
-      const bdPills = Object.entries(bd)
-        .filter(([, v]) => Number(v) > 0)
-        .map(([k, v]) => `<span class="bd">${esc(k)}: <strong>${Number(v).toFixed(1)}</strong></span>`)
-        .join("");
+    function catCard(label, p, inputVal, matchVal, thumbHtml) {
+      const c = pctCls(p);
       return `
-        <div class="cand ${c.selected ? "winner" : ""}">
-          <div class="cand-rank">#${c.rank}</div>
-          ${c.thumbnail ? `<img class="cand-thumb" loading="lazy" src="${esc(c.thumbnail)}" alt="" onerror="this.style.display='none'" />` : ""}
-          <div class="cand-body">
-            <div class="cand-top">
-              <span class="conf conf-${esc(c.confidence)}">${esc(c.confidence)}</span>
-              <span class="site-pill">${esc(c.host)}</span>
-              ${c.selected ? `<span class="win-pill">&#10003; SELECTED &amp; DOWNLOADED</span>` : ""}
-              ${c.upload_date ? `<span class="bd">&#128197; ${esc(c.upload_date)}</span>` : ""}
-              ${c.duration ? `<span class="bd">&#9201; ${esc(c.duration)}</span>` : ""}
-            </div>
-            <div class="cand-title"><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title || c.url)}</a></div>
-            <div class="prob-bar-row">
-              <div class="prob-track"><div class="prob-fill" style="width:${c.pct}%"></div></div>
-              <span class="score-num">Score ${c.score} (${c.pct}%)</span>
-            </div>
-            ${bdPills ? `<div class="bd-row">${bdPills}</div>` : ""}
+        <div class="cat-box">
+          <div class="cat-head">
+            <span class="cat-name">${label}</span>
+            <span class="cat-pct pct-${c}">${p}%</span>
           </div>
+          <div class="bar"><div class="bar-in bar-${c}" style="width:${p}%"></div></div>
+          ${thumbHtml || `
+            <div class="cat-val" title="${esc(inputVal)}"><small>In:</small> ${esc(inputVal || "—")}</div>
+            <div class="cat-val" title="${esc(matchVal)}"><small>Match:</small> ${esc(matchVal || "—")}</div>
+          `}
         </div>`;
     }
 
-    function renderScene(it, idx) {
+    function renderScene(it) {
       const isMatch = it.status === "matched";
       const cls = isMatch ? "matched" : "unmatched";
-      const models = (it.models || []).map(m => `<span class="chip">${esc(m)}</span>`).join("");
-      const cands = it.candidates || [];
-      const openByDefault = ITEMS.length <= 5;
-      const cid = "cands_" + idx;
-      const speedTxt = it.voe_speed_mib_s ? ` &bull; Upload ${it.voe_speed_mib_s} MiB/s` : "";
-      const dlText = isMatch
-        ? `<strong>Matched &amp; Downloaded from ${esc(it.match_site || "source")}</strong>` +
-          (it.match_score ? ` (Score <strong>${it.match_score}</strong> &bull; ${esc(it.match_confidence)})` : "") +
-          speedTxt
-        : `<strong>Unmatched / Failed:</strong> ${esc(it.reason)}`;
+      const best = it.best_match;
+      const cats = best ? best.cats : { date: 0, models: 0, duration: 0, title: 0, thumbnail: 0, overall: 0 };
+      const thumbPair = `
+        <div class="thumb-pair">
+          ${it.image ? `<img src="${esc(it.image)}" title="Input Thumbnail" onerror="this.style.display='none'" />` : ""}
+          <span style="color:var(--muted);font-size:0.75rem">vs</span>
+          ${best && best.thumbnail ? `<img src="${esc(best.thumbnail)}" title="Matched Thumbnail" onerror="this.style.display='none'" />` : `<span style="color:var(--muted);font-size:0.75rem">—</span>`}
+        </div>`;
+
+      const rows = (it.candidates || []).map(c => `
+        <tr class="${c.selected ? "best-row" : ""}">
+          <td><strong>#${c.rank}</strong></td>
+          <td class="site-cell">
+            <div>
+              <span class="json-name">${esc(c.source_file)}</span>
+              ${c.selected ? `<span class="best-tag">BEST &bull; DOWNLOADED</span>` : ""}
+            </div>
+            <div class="row-title"><a href="${esc(c.url)}" target="_blank" rel="noopener" title="${esc(c.title)}">${esc(c.title || c.url)}</a></div>
+          </td>
+          <td class="mini-cell">${miniBar(c.cats.date)}</td>
+          <td class="mini-cell">${miniBar(c.cats.models)}</td>
+          <td class="mini-cell">${miniBar(c.cats.duration)}</td>
+          <td class="mini-cell">${miniBar(c.cats.title)}</td>
+          <td class="mini-cell">${miniBar(c.cats.thumbnail)}</td>
+          <td>
+            <div style="font-weight:800;margin-bottom:3px">${c.cats.overall}% <span style="color:var(--muted);font-weight:500">(${c.score})</span></div>
+            <span class="conf conf-${esc(c.confidence)}">${esc(c.confidence)}</span>
+          </td>
+        </tr>`).join("");
 
       return `
-        <article class="scene-card ${cls}">
-          <div class="scene-head">
-            <div class="scene-poster">
+        <article class="scene ${cls}">
+          <div class="scene-top">
+            <div class="poster">
               ${it.image ? `<img src="${esc(it.image)}" alt="${esc(it.title)}" onerror="this.remove()" />` : `<span style="color:var(--muted);font-weight:700">${esc(it.studio)}</span>`}
             </div>
-            <div class="scene-info">
-              <div class="status-row">
-                <span class="status-badge ${cls}">${isMatch ? "Matched &bull; Uploaded to VOE" : "Unmatched / Failed"}</span>
-                <span class="studio-badge">${esc(it.studio)}</span>
-                ${it.total_scanned ? `<span class="bd">Scanned ${Number(it.total_scanned).toLocaleString()} URLs in ${it.elapsed_sec}s</span>` : ""}
+            <div class="info">
+              <div class="badges">
+                <span class="st-badge ${cls}">${isMatch ? "Matched &bull; Uploaded to VOE" : "Unmatched / Failed"}</span>
+                <span class="studio-tag">${esc(it.studio)}</span>
+                ${it.best_json ? `<span class="json-best-pill">Best .json: ${esc(it.best_json)} (${cats.overall}%)</span>` : ""}
               </div>
               <div class="scene-title">${esc(it.title)}</div>
-              <div class="meta-row">
-                ${it.date ? `<span>&#128197; ${esc(it.date)}</span>` : ""}
-                ${it.duration ? `<span>&#9201; ${esc(it.duration)}</span>` : ""}
-                <span>&#128269; ${it.unique_candidates || cands.length} candidate(s) found</span>
+              <div class="input-url">Input URL: <a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(it.url)}</a></div>
+              <div class="actions">
+                ${it.voe_watch_url ? `<a class="btn voe" href="${esc(it.voe_watch_url)}" target="_blank" rel="noopener">&#9654; Watch on VOE${it.voe_speed_mib_s ? ` (${it.voe_speed_mib_s} MiB/s)` : ""}</a>` : ""}
+                ${it.match_url ? `<a class="btn" href="${esc(it.match_url)}" target="_blank" rel="noopener">Downloaded Source (${esc(it.best_site)})</a>` : ""}
+                <a class="btn primary" href="${esc(it.url)}" target="_blank" rel="noopener">Studio Scene</a>
               </div>
-              ${models ? `<div class="chips">${models}</div>` : ""}
-              <div class="dl-banner ${cls}">
-                <div class="dl-text">${dlText}</div>
-                <div class="dl-actions">
-                  ${it.voe_watch_url ? `<a class="btn voe" href="${esc(it.voe_watch_url)}" target="_blank" rel="noopener">&#9654; Watch on VOE</a>` : ""}
-                  ${it.match_url ? `<a class="btn" href="${esc(it.match_url)}" target="_blank" rel="noopener">Downloaded Source (${esc(it.match_site)})</a>` : ""}
-                  <a class="btn primary" href="${esc(it.url)}" target="_blank" rel="noopener">Studio Scene</a>
-                </div>
-              </div>
+              ${!isMatch && it.reason ? `<div style="color:#fda4af;font-size:0.82rem;margin-top:4px">${esc(it.reason)}</div>` : ""}
             </div>
           </div>
-          <div class="cands-wrap">
-            <div class="cands-header">
-              <div class="cands-title">All Match Probabilities Across Sites (${cands.length} shown)</div>
-              ${cands.length ? `<button class="toggle-btn" onclick="const el=document.getElementById('${cid}'); el.style.display=el.style.display==='none'?'flex':'none';">Toggle Probabilities</button>` : ""}
+
+          <div class="cats-section">
+            <div class="sec-title">
+              <span>5-Category Match Probability &mdash; Best Match (${esc(it.best_json || "None")})</span>
+              <span>Overall 5-Category Average: <strong style="color:#fff">${cats.overall}%</strong>${best ? ` &bull; Score ${best.score} (${best.confidence})` : ""}</span>
             </div>
-            ${cands.length
-              ? `<div class="cand-list" id="${cid}" style="display:${openByDefault ? "flex" : "none"}">${cands.map(renderCandidate).join("")}</div>`
-              : `<div style="color:var(--muted);font-size:0.84rem">No candidate matches found across sitemap databases.</div>`
-            }
+            <div class="cats-grid">
+              ${catCard("1. Upload Date", cats.date, it.date, best ? best.upload_date : "")}
+              ${catCard("2. Models", cats.models, (it.models || []).join(", "), best ? (best.models || []).join(", ") : "")}
+              ${catCard("3. Duration", cats.duration, it.duration, best ? best.duration : "")}
+              ${catCard("4. Title", cats.title, it.title, best ? best.title : "")}
+              ${catCard("5. Thumbnail", cats.thumbnail, "", "", thumbPair)}
+            </div>
+          </div>
+
+          <div class="table-section">
+            <div class="sec-title">
+              <span>Matched .json Sites Comparison (${(it.candidates || []).length} candidates across ${Number(it.total_scanned || 0).toLocaleString()} scanned URLs)</span>
+            </div>
+            ${rows ? `
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Rank</th>
+                      <th>Site .json &amp; Matched Video</th>
+                      <th>Upload Date</th>
+                      <th>Models</th>
+                      <th>Duration</th>
+                      <th>Title</th>
+                      <th>Thumbnail</th>
+                      <th>Overall</th>
+                    </tr>
+                  </thead>
+                  <tbody>${rows}</tbody>
+                </table>
+              </div>` : `<div style="color:var(--muted);font-size:0.84rem">No candidate .json site matches found.</div>`}
           </div>
         </article>`;
     }
 
+    function init() {
+      const total = ITEMS.length;
+      const matched = ITEMS.filter(x => x.status === "matched").length;
+      const unmatched = total - matched;
+      document.getElementById("kTotal").textContent = total;
+      document.getElementById("kMatched").textContent = matched;
+      document.getElementById("kUnmatched").textContent = unmatched;
+      document.getElementById("kRate").textContent = (total ? ((matched / total) * 100).toFixed(1) : "0.0") + "%";
+      document.getElementById("tAll").textContent = total;
+      document.getElementById("tMatched").textContent = matched;
+      document.getElementById("tUnmatched").textContent = unmatched;
+      render();
+    }
+
     function render() {
-      const q = searchQ.trim().toLowerCase();
+      const s = q.trim().toLowerCase();
       const list = ITEMS.filter(it => {
-        if (filterStatus !== "all" && it.status !== filterStatus) return false;
-        if (q) {
-          const hay = `${it.title} ${it.studio} ${(it.models || []).join(" ")} ${it.url} ${it.match_site} ${it.reason} ${(it.candidates || []).map(c => c.host + " " + c.title).join(" ")}`.toLowerCase();
-          if (!hay.includes(q)) return false;
+        if (filterSt !== "all" && it.status !== filterSt) return false;
+        if (s) {
+          const hay = `${it.url} ${it.title} ${it.studio} ${(it.models || []).join(" ")} ${it.best_json} ${(it.candidates || []).map(c => c.source_file + " " + c.title).join(" ")}`.toLowerCase();
+          if (!hay.includes(s)) return false;
         }
         return true;
       });
-      const root = document.getElementById("scenesRoot");
-      root.innerHTML = list.length ? list.map(renderScene).join("") : `<div class="empty">No URLs in this run match the current filter.</div>`;
+      document.getElementById("root").innerHTML = list.length ? list.map(renderScene).join("") : `<div class="empty">No URLs match the current filter.</div>`;
     }
 
-    document.querySelectorAll(".tab").forEach(btn => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
-        btn.classList.add("active");
-        filterStatus = btn.dataset.st;
-        render();
-      });
-    });
-    document.getElementById("searchBox").addEventListener("input", e => {
-      searchQ = e.target.value;
+    document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
+      b.classList.add("active");
+      filterSt = b.dataset.st;
       render();
-    });
-
-    initKpis();
-    render();
+    }));
+    document.getElementById("searchBox").addEventListener("input", e => { q = e.target.value; render(); });
+    init();
   </script>
 </body>
 </html>

@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """Generate a visually stunning static GitHub Pages report.html (+ docs/index.html & docs/report.html)
-showing ONLY the current run's URLs: whether each matched & downloaded/uploaded to VOE or went
-unmatched, which site was selected to download, and ALL candidate match probabilities.
+showing ONLY the current run's URLs with the exact 5-category match probability breakdown:
+  1. Upload Date %
+  2. Models %
+  3. Duration %
+  4. Title %
+  5. Thumbnail %
+plus which .json site best matched and started download / VOE upload.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,9 +19,17 @@ from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent
 
+# Exact max weights from videofinder.py
+MAX_PTS = {
+    "date": 30.0,
+    "models": 35.0,
+    "duration": 30.0,
+    "title": 30.0,
+    "image": 25.0,
+}
+
 
 def extract_videofinder_data(html_path: Path) -> dict | None:
-    """Extract embedded `const DATA = {...};` JSON from videofinder.py's video_finder_results.html."""
     if not html_path.is_file():
         return None
     text = html_path.read_text(encoding="utf-8", errors="replace")
@@ -44,8 +58,17 @@ def _fmt_dur(sec_or_str) -> str:
     return s
 
 
+def _pct(pts, max_pts: float) -> float:
+    try:
+        val = float(pts or 0.0)
+    except Exception:
+        val = 0.0
+    if val <= 0:
+        return 0.0
+    return min(100.0, round((val / max_pts) * 100.0, 1))
+
+
 def normalize_run_item(raw: dict) -> dict:
-    """Normalize a single run item (wrapping videofinder DATA) into a compact report object."""
     vf = raw.get("videofinder") or {}
     q = vf.get("query") or {}
     dl = vf.get("download") or {}
@@ -64,43 +87,54 @@ def normalize_run_item(raw: dict) -> dict:
 
     dl_status = str(dl.get("status") or "").upper()
     voe_watch = str(dl.get("voe_watch_url") or dl.get("voe_url") or "").strip()
-    voe_embed = str(dl.get("voe_url") or "").strip()
     match_url = str(dl.get("match_url") or dl.get("url") or "").strip()
     matched = bool(raw.get("matched")) or dl_status in ("DOWNLOADED", "UPLOADED", "OK", "SUCCESS") or bool(voe_watch)
 
     candidates = []
     for idx, m in enumerate(raw_matches[:20], start=1):
         rec = m.get("record") or {}
+        bd = m.get("breakdown") or {}
         c_url = str(rec.get("url") or "").strip()
-        c_host = str(rec.get("host") or _host_of(c_url) or m.get("source_file", "").replace(".json", ""))
+        src_file = str(m.get("source_file") or "")
+        c_host = str(rec.get("host") or _host_of(c_url) or src_file.replace(".json", ""))
         score = float(m.get("score") or 0.0)
-        # Convert videofinder score (~0..180) to intuitive 0..100% display bar
-        pct = min(100.0, round((score / 160.0) * 100.0, 1)) if score > 0 else 0.0
         conf = str(m.get("confidence") or m.get("tier") or ("EXACT" if score >= 120 else "HIGH" if score >= 85 else "MEDIUM" if score >= 55 else "LOW"))
+
+        p_date = _pct(bd.get("date"), MAX_PTS["date"])
+        p_models = _pct(bd.get("models"), MAX_PTS["models"])
+        p_dur = _pct(bd.get("duration"), MAX_PTS["duration"])
+        p_title = _pct(bd.get("title"), MAX_PTS["title"])
+        p_thumb = _pct(bd.get("image"), MAX_PTS["image"])
+        p_overall = round((p_date + p_models + p_dur + p_title + p_thumb) / 5.0, 1)
+
         is_selected = bool(match_url and c_url and (c_url == match_url or match_url in (m.get("mirrors") or [])))
         candidates.append({
             "rank": idx,
             "score": round(score, 2),
-            "pct": pct,
             "confidence": conf,
+            "source_file": src_file or f"{c_host}.json",
             "host": c_host,
-            "source_file": str(m.get("source_file") or ""),
             "title": str(rec.get("title") or ""),
             "url": c_url,
             "upload_date": str(rec.get("upload_date") or ""),
             "duration": _fmt_dur(rec.get("duration")),
             "models": rec.get("models") or [],
             "thumbnail": str(m.get("thumbnail") or rec.get("thumbnail") or ""),
-            "breakdown": m.get("breakdown") or {},
             "selected": is_selected,
+            "cats": {
+                "date": p_date,
+                "models": p_models,
+                "duration": p_dur,
+                "title": p_title,
+                "thumbnail": p_thumb,
+                "overall": p_overall,
+            },
         })
 
+    best = next((c for c in candidates if c["selected"]), candidates[0] if candidates else None)
     attempts = dl.get("attempts") or []
     reason = str(raw.get("reason") or "").strip()
-    if matched and not reason:
-        site_name = _host_of(match_url) or (candidates[0]["host"] if candidates else "source")
-        reason = f"Matched on {site_name} (score {dl.get('score', candidates[0]['score'] if candidates else '')}) — Downloaded & Uploaded to VOE"
-    elif not matched and not reason:
+    if not matched and not reason:
         errs = [a.get("error") for a in attempts if isinstance(a, dict) and a.get("error")]
         reason = str(errs[0]) if errs else f"No downloadable match found ({len(candidates)} candidate(s) checked)"
 
@@ -113,18 +147,15 @@ def normalize_run_item(raw: dict) -> dict:
         "duration": duration,
         "image": image,
         "status": "matched" if matched else "unmatched",
-        "download_status": dl_status or ("DOWNLOADED" if matched else "UNMATCHED"),
-        "match_site": _host_of(match_url),
-        "match_url": match_url,
-        "match_score": dl.get("score"),
-        "match_confidence": str(dl.get("confidence") or ""),
+        "best_json": best["source_file"] if best else "",
+        "best_site": best["host"] if best else _host_of(match_url),
+        "best_match": best,
+        "match_url": match_url or (best["url"] if best else ""),
         "voe_watch_url": voe_watch,
-        "voe_embed_url": voe_embed,
         "voe_speed_mib_s": dl.get("voe_speed_mib_s"),
         "total_scanned": stats.get("total_scanned") or 0,
         "elapsed_sec": stats.get("elapsed_sec") or 0,
         "unique_candidates": stats.get("unique_candidates") or len(candidates),
-        "attempts": attempts,
         "reason": reason,
         "candidates": candidates,
         "updated_at": str(raw.get("updated_at") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")),
@@ -136,16 +167,16 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VOE Run Match Report &bull; Live Probabilities</title>
+  <title>5-Category Match Probability Report &bull; VOE Downloader</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     :root {
       --bg: #060911;
-      --panel: rgba(15, 22, 38, 0.84);
-      --panel2: rgba(22, 32, 54, 0.9);
-      --border: rgba(148, 163, 184, 0.15);
+      --panel: rgba(15, 22, 38, 0.86);
+      --panel2: rgba(20, 30, 52, 0.92);
+      --border: rgba(148, 163, 184, 0.16);
       --text: #f1f5f9;
       --muted: #94a3b8;
       --green: #10b981;
@@ -167,7 +198,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       min-height: 100vh;
       line-height: 1.5;
     }
-    .wrap { max-width: 1280px; margin: 0 auto; padding: 28px 20px 64px; }
+    .wrap { max-width: 1320px; margin: 0 auto; padding: 28px 20px 64px; }
     header {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
       gap: 16px; margin-bottom: 24px;
@@ -179,29 +210,26 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       display: grid; place-items: center; font-weight: 800; font-size: 20px; color: #fff;
       box-shadow: 0 8px 28px rgba(99, 102, 241, 0.4);
     }
-    h1 { font-size: 1.6rem; font-weight: 800; letter-spacing: -0.02em; }
-    .sub { color: var(--muted); font-size: 0.86rem; margin-top: 2px; }
+    h1 { font-size: 1.55rem; font-weight: 800; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); font-size: 0.85rem; margin-top: 2px; }
     .pill-live {
       display: inline-flex; align-items: center; gap: 8px;
       padding: 8px 14px; border-radius: 999px;
       background: var(--panel); border: 1px solid var(--border);
-      font-size: 0.8rem; color: var(--muted); backdrop-filter: blur(12px);
+      font-size: 0.8rem; color: var(--muted);
     }
     .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
 
-    /* KPI row */
-    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 22px; }
-    .kpi {
-      background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
-      padding: 18px 20px; backdrop-filter: blur(14px);
-    }
-    .kpi-label { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 700; }
-    .kpi-val { font-size: 1.9rem; font-weight: 800; margin-top: 4px; letter-spacing: -0.03em; }
+    /* KPIs */
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 22px; }
+    .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 16px 20px; }
+    .kpi-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 700; }
+    .kpi-val { font-size: 1.85rem; font-weight: 800; margin-top: 4px; }
     .kpi.green .kpi-val { color: var(--green); }
     .kpi.rose .kpi-val { color: var(--rose); }
     .kpi.cyan .kpi-val { color: var(--cyan); }
 
-    /* Toolbar */
+    /* Filter Bar */
     .toolbar {
       display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
       background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
@@ -219,130 +247,113 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       background: rgba(6, 9, 17, 0.7); border: 1px solid var(--border); color: var(--text);
       font-size: 0.86rem; outline: none;
     }
-    .search:focus { border-color: var(--cyan); }
 
     /* Scene Card */
-    .scene-card {
+    .scene {
       background: var(--panel); border: 1px solid var(--border); border-radius: 20px;
-      overflow: hidden; margin-bottom: 24px; backdrop-filter: blur(14px);
-      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+      overflow: hidden; margin-bottom: 26px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.38);
     }
-    .scene-card.matched { border-color: rgba(16, 185, 129, 0.35); }
-    .scene-card.unmatched { border-color: rgba(244, 63, 94, 0.35); }
+    .scene.matched { border-color: rgba(16, 185, 129, 0.38); }
+    .scene.unmatched { border-color: rgba(244, 63, 94, 0.38); }
 
-    .scene-head {
+    .scene-top {
       display: flex; gap: 20px; flex-wrap: wrap; padding: 20px;
       border-bottom: 1px solid var(--border);
     }
-    .scene-poster {
-      width: 260px; max-width: 100%; aspect-ratio: 16 / 9; border-radius: 12px;
-      overflow: hidden; background: #0f172a; flex-shrink: 0; position: relative;
+    .poster {
+      width: 250px; max-width: 100%; aspect-ratio: 16 / 9; border-radius: 12px;
+      overflow: hidden; background: #0f172a; flex-shrink: 0;
       display: flex; align-items: center; justify-content: center;
     }
-    .scene-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .scene-info { flex: 1; min-width: 260px; display: flex; flex-direction: column; gap: 10px; }
-    .status-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    .status-badge {
+    .poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .info { flex: 1; min-width: 260px; display: flex; flex-direction: column; gap: 10px; }
+    .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .st-badge {
       padding: 4px 11px; border-radius: 999px; font-size: 0.72rem; font-weight: 800;
       letter-spacing: 0.05em; text-transform: uppercase;
     }
-    .status-badge.matched { background: var(--green); color: #022c22; }
-    .status-badge.unmatched { background: var(--rose); color: #fff; }
-    .studio-badge {
-      padding: 4px 10px; border-radius: 999px; font-size: 0.74rem; font-weight: 700;
-      background: rgba(99, 102, 241, 0.2); color: #c7d2fe; border: 1px solid rgba(99, 102, 241, 0.35);
+    .st-badge.matched { background: var(--green); color: #022c22; }
+    .st-badge.unmatched { background: var(--rose); color: #fff; }
+    .studio-tag {
+      padding: 4px 10px; border-radius: 999px; font-size: 0.73rem; font-weight: 700;
+      background: rgba(99, 102, 241, 0.22); color: #c7d2fe; border: 1px solid rgba(99, 102, 241, 0.4);
       text-transform: uppercase;
     }
-    .scene-title { font-size: 1.18rem; font-weight: 800; color: var(--text); }
-    .meta-row { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.8rem; color: var(--muted); }
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-    .chip {
-      padding: 3px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 600;
-      background: rgba(6, 182, 212, 0.14); color: #67e8f9; border: 1px solid rgba(6, 182, 212, 0.28);
+    .json-best-pill {
+      padding: 4px 11px; border-radius: 999px; font-size: 0.74rem; font-weight: 800;
+      background: rgba(6, 182, 212, 0.18); color: #67e8f9; border: 1px solid rgba(6, 182, 212, 0.42);
     }
-
-    /* Download & VOE Result Banner */
-    .dl-banner {
-      margin-top: 4px; padding: 13px 15px; border-radius: 12px;
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-    }
-    .dl-banner.matched { background: var(--green-bg); border: 1px solid rgba(16, 185, 129, 0.35); }
-    .dl-banner.unmatched { background: var(--rose-bg); border: 1px solid rgba(244, 63, 94, 0.35); }
-    .dl-text { font-size: 0.85rem; }
-    .dl-text strong { color: #fff; }
-    .dl-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .scene-title { font-size: 1.16rem; font-weight: 800; }
+    .input-url { font-size: 0.78rem; color: var(--muted); word-break: break-all; }
+    .input-url a { color: #93c5fd; text-decoration: none; }
+    .input-url a:hover { text-decoration: underline; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
     .btn {
       display: inline-flex; align-items: center; gap: 6px; text-decoration: none;
       padding: 8px 13px; border-radius: 10px; font-size: 0.8rem; font-weight: 700;
       border: 1px solid var(--border); background: rgba(255,255,255,0.06); color: var(--text);
-      transition: all .15s ease;
     }
-    .btn:hover { transform: translateY(-1px); border-color: var(--cyan); }
     .btn.voe { background: linear-gradient(135deg, var(--green), var(--cyan)); border: none; color: #022c22; }
     .btn.primary { background: var(--indigo); border: none; color: #fff; }
 
-    /* Candidates / Probabilities Section */
-    .cands-wrap { padding: 16px 20px 20px; }
-    .cands-header {
-      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
-      margin-bottom: 12px;
+    /* 5-Category Match Probability Cards */
+    .cats-section { padding: 18px 20px; border-bottom: 1px solid var(--border); background: rgba(6, 9, 17, 0.35); }
+    .sec-title {
+      font-size: 0.78rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--muted); margin-bottom: 12px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
     }
-    .cands-title { font-size: 0.86rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
-    .toggle-btn {
-      background: rgba(255,255,255,0.06); border: 1px solid var(--border); color: var(--text);
-      padding: 5px 12px; border-radius: 8px; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+    .cats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+    .cat-box {
+      background: var(--panel2); border: 1px solid var(--border); border-radius: 14px;
+      padding: 13px 14px; display: flex; flex-direction: column; gap: 6px;
     }
-    .cand-list { display: flex; flex-direction: column; gap: 10px; }
-    .cand {
-      display: flex; gap: 14px; flex-wrap: wrap; align-items: center;
-      padding: 12px 14px; border-radius: 12px;
-      background: rgba(6, 9, 17, 0.55); border: 1px solid var(--border);
+    .cat-head { display: flex; justify-content: space-between; align-items: center; }
+    .cat-name { font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    .cat-pct { font-size: 1.05rem; font-weight: 800; }
+    .pct-hi { color: var(--green); }
+    .pct-mid { color: var(--amber); }
+    .pct-lo { color: var(--rose); }
+    .bar { height: 7px; border-radius: 999px; background: rgba(148, 163, 184, 0.16); overflow: hidden; }
+    .bar-in { height: 100%; border-radius: 999px; }
+    .bar-hi { background: linear-gradient(90deg, var(--green), var(--cyan)); }
+    .bar-mid { background: linear-gradient(90deg, var(--amber), #fbbf24); }
+    .bar-lo { background: linear-gradient(90deg, var(--rose), #fb7185); }
+    .cat-val { font-size: 0.75rem; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cat-val small { color: var(--muted); }
+    .thumb-pair { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+    .thumb-pair img { width: 64px; height: 36px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
+
+    /* All Matched .json Sites Comparison Table */
+    .table-section { padding: 16px 20px 20px; }
+    .table-wrap { overflow-x: auto; border-radius: 12px; border: 1px solid var(--border); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th {
+      text-align: left; padding: 11px 12px; font-size: 0.72rem; text-transform: uppercase;
+      letter-spacing: 0.06em; color: var(--muted); background: rgba(6, 9, 17, 0.75);
+      border-bottom: 1px solid var(--border); white-space: nowrap;
     }
-    .cand.winner {
-      background: rgba(16, 185, 129, 0.1); border-color: rgba(16, 185, 129, 0.55);
-      box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.25);
+    td { padding: 11px 12px; border-bottom: 1px solid rgba(148,163,184,0.09); vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    tr.best-row { background: rgba(16, 185, 129, 0.1); }
+    .site-cell { min-width: 210px; }
+    .json-name { font-weight: 800; color: #67e8f9; font-size: 0.82rem; }
+    .best-tag {
+      display: inline-block; margin-left: 6px; padding: 2px 7px; border-radius: 6px;
+      font-size: 0.66rem; font-weight: 800; background: var(--green); color: #022c22;
     }
-    .cand-rank {
-      width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0;
-      display: grid; place-items: center; font-weight: 800; font-size: 0.84rem;
-      background: rgba(255,255,255,0.07); color: var(--text);
-    }
-    .cand.winner .cand-rank { background: var(--green); color: #022c22; }
-    .cand-thumb {
-      width: 112px; height: 63px; border-radius: 8px; object-fit: cover;
-      background: #0f172a; flex-shrink: 0;
-    }
-    .cand-body { flex: 1; min-width: 220px; }
-    .cand-top { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 4px; }
-    .conf {
-      padding: 2px 8px; border-radius: 6px; font-size: 0.7rem; font-weight: 800; letter-spacing: 0.04em;
-    }
+    .row-title { font-size: 0.75rem; color: var(--muted); margin-top: 2px; max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row-title a { color: #cbd5e1; text-decoration: none; }
+    .row-title a:hover { color: var(--cyan); text-decoration: underline; }
+    .mini-cell { min-width: 92px; }
+    .mini-pct { font-weight: 700; font-size: 0.78rem; margin-bottom: 3px; }
+    .mini-bar { height: 5px; border-radius: 999px; background: rgba(148,163,184,0.16); overflow: hidden; }
+    .conf { padding: 3px 8px; border-radius: 6px; font-size: 0.7rem; font-weight: 800; }
     .conf-EXACT { background: rgba(16,185,129,0.22); color: #6ee7b7; }
     .conf-HIGH { background: rgba(59,130,246,0.24); color: #93c5fd; }
     .conf-MEDIUM { background: rgba(245,158,11,0.24); color: #fcd34d; }
     .conf-LOW { background: rgba(148,163,184,0.2); color: #cbd5e1; }
-    .site-pill {
-      padding: 2px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700;
-      background: rgba(99, 102, 241, 0.2); color: #c7d2fe;
-    }
-    .win-pill {
-      padding: 2px 8px; border-radius: 6px; font-size: 0.7rem; font-weight: 800;
-      background: var(--green); color: #022c22;
-    }
-    .cand-title { font-size: 0.88rem; font-weight: 600; color: var(--text); margin-bottom: 6px; }
-    .cand-title a { color: var(--text); text-decoration: none; }
-    .cand-title a:hover { color: var(--cyan); text-decoration: underline; }
-    .prob-bar-row { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
-    .prob-track { flex: 1; max-width: 240px; height: 6px; border-radius: 999px; background: rgba(148,163,184,0.16); overflow: hidden; }
-    .prob-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--indigo), var(--cyan), var(--green)); }
-    .score-num { font-size: 0.78rem; font-weight: 800; color: #e2e8f0; }
-    .bd-row { display: flex; flex-wrap: wrap; gap: 5px; }
-    .bd {
-      font-size: 0.7rem; padding: 2px 7px; border-radius: 6px;
-      background: rgba(255,255,255,0.05); color: var(--muted); border: 1px solid var(--border);
-    }
     .empty { text-align: center; padding: 60px 20px; color: var(--muted); }
-    footer { text-align: center; margin-top: 36px; color: var(--muted); font-size: 0.8rem; }
+    footer { text-align: center; margin-top: 32px; color: var(--muted); font-size: 0.8rem; }
     footer a { color: var(--cyan); text-decoration: none; }
   </style>
 </head>
@@ -350,10 +361,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <div class="wrap">
     <header>
       <div class="brand">
-        <div class="logo">V</div>
+        <div class="logo">5C</div>
         <div>
-          <h1>VOE Run Match Report</h1>
-          <div class="sub">Current Run Only &mdash; Matched vs Unmatched URLs, All Candidate Site Probabilities &amp; VOE Downloads</div>
+          <h1>5-Category Match Probability Report</h1>
+          <div class="sub">Upload Date &bull; Models &bull; Duration &bull; Title &bull; Thumbnail &mdash; Best Matched .json Site &amp; VOE Status</div>
         </div>
       </div>
       <div class="pill-live">
@@ -363,32 +374,20 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     </header>
 
     <section class="kpis">
-      <div class="kpi">
-        <div class="kpi-label">This Run URLs</div>
-        <div class="kpi-val" id="kTotal">0</div>
-      </div>
-      <div class="kpi green">
-        <div class="kpi-label">Matched &amp; Uploaded to VOE</div>
-        <div class="kpi-val" id="kMatched">0</div>
-      </div>
-      <div class="kpi rose">
-        <div class="kpi-label">Unmatched / Failed</div>
-        <div class="kpi-val" id="kUnmatched">0</div>
-      </div>
-      <div class="kpi cyan">
-        <div class="kpi-label">Run Match Rate</div>
-        <div class="kpi-val" id="kRate">0%</div>
-      </div>
+      <div class="kpi"><div class="kpi-label">Run Input URLs</div><div class="kpi-val" id="kTotal">0</div></div>
+      <div class="kpi green"><div class="kpi-label">Matched &amp; VOE Uploaded</div><div class="kpi-val" id="kMatched">0</div></div>
+      <div class="kpi rose"><div class="kpi-label">Unmatched / Failed</div><div class="kpi-val" id="kUnmatched">0</div></div>
+      <div class="kpi cyan"><div class="kpi-label">Match Rate</div><div class="kpi-val" id="kRate">0%</div></div>
     </section>
 
     <section class="toolbar">
       <button class="tab active" data-st="all">All (<span id="tAll">0</span>)</button>
-      <button class="tab green" data-st="matched">Matched &amp; VOE (<span id="tMatched">0</span>)</button>
+      <button class="tab green" data-st="matched">Matched (<span id="tMatched">0</span>)</button>
       <button class="tab rose" data-st="unmatched">Unmatched (<span id="tUnmatched">0</span>)</button>
-      <input id="searchBox" class="search" type="search" placeholder="Filter by title, model, studio, matched site..." />
+      <input id="searchBox" class="search" type="search" placeholder="Search input URL, title, models, or .json site..." />
     </section>
 
-    <main id="scenesRoot"></main>
+    <main id="root"></main>
 
     <footer>
       Auto-generated after each run by <a href="https://github.com/dokkarrr/githubautoadult" target="_blank" rel="noopener">dokkarrr/githubautoadult</a>
@@ -397,140 +396,165 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   <script>
     const ITEMS = __REPORT_DATA_JSON__;
-    let filterStatus = "all";
-    let searchQ = "";
+    let filterSt = "all", q = "";
 
     function esc(s) {
       return String(s || "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
+    function pctCls(p) { return p >= 75 ? "hi" : p >= 40 ? "mid" : "lo"; }
 
-    function initKpis() {
-      const total = ITEMS.length;
-      const matched = ITEMS.filter(x => x.status === "matched").length;
-      const unmatched = total - matched;
-      const rate = total ? ((matched / total) * 100).toFixed(1) : "0.0";
-      document.getElementById("kTotal").textContent = total;
-      document.getElementById("kMatched").textContent = matched;
-      document.getElementById("kUnmatched").textContent = unmatched;
-      document.getElementById("kRate").textContent = rate + "%";
-      document.getElementById("tAll").textContent = total;
-      document.getElementById("tMatched").textContent = matched;
-      document.getElementById("tUnmatched").textContent = unmatched;
+    function miniBar(p) {
+      const c = pctCls(p);
+      return `<div class="mini-pct pct-${c}">${p}%</div><div class="mini-bar"><div class="bar-in bar-${c}" style="width:${p}%"></div></div>`;
     }
 
-    function renderCandidate(c) {
-      const bd = c.breakdown || {};
-      const bdPills = Object.entries(bd)
-        .filter(([, v]) => Number(v) > 0)
-        .map(([k, v]) => `<span class="bd">${esc(k)}: <strong>${Number(v).toFixed(1)}</strong></span>`)
-        .join("");
+    function catCard(label, p, inputVal, matchVal, thumbHtml) {
+      const c = pctCls(p);
       return `
-        <div class="cand ${c.selected ? "winner" : ""}">
-          <div class="cand-rank">#${c.rank}</div>
-          ${c.thumbnail ? `<img class="cand-thumb" loading="lazy" src="${esc(c.thumbnail)}" alt="" onerror="this.style.display='none'" />` : ""}
-          <div class="cand-body">
-            <div class="cand-top">
-              <span class="conf conf-${esc(c.confidence)}">${esc(c.confidence)}</span>
-              <span class="site-pill">${esc(c.host)}</span>
-              ${c.selected ? `<span class="win-pill">&#10003; SELECTED &amp; DOWNLOADED</span>` : ""}
-              ${c.upload_date ? `<span class="bd">&#128197; ${esc(c.upload_date)}</span>` : ""}
-              ${c.duration ? `<span class="bd">&#9201; ${esc(c.duration)}</span>` : ""}
-            </div>
-            <div class="cand-title"><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title || c.url)}</a></div>
-            <div class="prob-bar-row">
-              <div class="prob-track"><div class="prob-fill" style="width:${c.pct}%"></div></div>
-              <span class="score-num">Score ${c.score} (${c.pct}%)</span>
-            </div>
-            ${bdPills ? `<div class="bd-row">${bdPills}</div>` : ""}
+        <div class="cat-box">
+          <div class="cat-head">
+            <span class="cat-name">${label}</span>
+            <span class="cat-pct pct-${c}">${p}%</span>
           </div>
+          <div class="bar"><div class="bar-in bar-${c}" style="width:${p}%"></div></div>
+          ${thumbHtml || `
+            <div class="cat-val" title="${esc(inputVal)}"><small>In:</small> ${esc(inputVal || "—")}</div>
+            <div class="cat-val" title="${esc(matchVal)}"><small>Match:</small> ${esc(matchVal || "—")}</div>
+          `}
         </div>`;
     }
 
-    function renderScene(it, idx) {
+    function renderScene(it) {
       const isMatch = it.status === "matched";
       const cls = isMatch ? "matched" : "unmatched";
-      const models = (it.models || []).map(m => `<span class="chip">${esc(m)}</span>`).join("");
-      const cands = it.candidates || [];
-      const openByDefault = ITEMS.length <= 5;
-      const cid = "cands_" + idx;
-      const speedTxt = it.voe_speed_mib_s ? ` &bull; Upload ${it.voe_speed_mib_s} MiB/s` : "";
-      const dlText = isMatch
-        ? `<strong>Matched &amp; Downloaded from ${esc(it.match_site || "source")}</strong>` +
-          (it.match_score ? ` (Score <strong>${it.match_score}</strong> &bull; ${esc(it.match_confidence)})` : "") +
-          speedTxt
-        : `<strong>Unmatched / Failed:</strong> ${esc(it.reason)}`;
+      const best = it.best_match;
+      const cats = best ? best.cats : { date: 0, models: 0, duration: 0, title: 0, thumbnail: 0, overall: 0 };
+      const thumbPair = `
+        <div class="thumb-pair">
+          ${it.image ? `<img src="${esc(it.image)}" title="Input Thumbnail" onerror="this.style.display='none'" />` : ""}
+          <span style="color:var(--muted);font-size:0.75rem">vs</span>
+          ${best && best.thumbnail ? `<img src="${esc(best.thumbnail)}" title="Matched Thumbnail" onerror="this.style.display='none'" />` : `<span style="color:var(--muted);font-size:0.75rem">—</span>`}
+        </div>`;
+
+      const rows = (it.candidates || []).map(c => `
+        <tr class="${c.selected ? "best-row" : ""}">
+          <td><strong>#${c.rank}</strong></td>
+          <td class="site-cell">
+            <div>
+              <span class="json-name">${esc(c.source_file)}</span>
+              ${c.selected ? `<span class="best-tag">BEST &bull; DOWNLOADED</span>` : ""}
+            </div>
+            <div class="row-title"><a href="${esc(c.url)}" target="_blank" rel="noopener" title="${esc(c.title)}">${esc(c.title || c.url)}</a></div>
+          </td>
+          <td class="mini-cell">${miniBar(c.cats.date)}</td>
+          <td class="mini-cell">${miniBar(c.cats.models)}</td>
+          <td class="mini-cell">${miniBar(c.cats.duration)}</td>
+          <td class="mini-cell">${miniBar(c.cats.title)}</td>
+          <td class="mini-cell">${miniBar(c.cats.thumbnail)}</td>
+          <td>
+            <div style="font-weight:800;margin-bottom:3px">${c.cats.overall}% <span style="color:var(--muted);font-weight:500">(${c.score})</span></div>
+            <span class="conf conf-${esc(c.confidence)}">${esc(c.confidence)}</span>
+          </td>
+        </tr>`).join("");
 
       return `
-        <article class="scene-card ${cls}">
-          <div class="scene-head">
-            <div class="scene-poster">
+        <article class="scene ${cls}">
+          <div class="scene-top">
+            <div class="poster">
               ${it.image ? `<img src="${esc(it.image)}" alt="${esc(it.title)}" onerror="this.remove()" />` : `<span style="color:var(--muted);font-weight:700">${esc(it.studio)}</span>`}
             </div>
-            <div class="scene-info">
-              <div class="status-row">
-                <span class="status-badge ${cls}">${isMatch ? "Matched &bull; Uploaded to VOE" : "Unmatched / Failed"}</span>
-                <span class="studio-badge">${esc(it.studio)}</span>
-                ${it.total_scanned ? `<span class="bd">Scanned ${Number(it.total_scanned).toLocaleString()} URLs in ${it.elapsed_sec}s</span>` : ""}
+            <div class="info">
+              <div class="badges">
+                <span class="st-badge ${cls}">${isMatch ? "Matched &bull; Uploaded to VOE" : "Unmatched / Failed"}</span>
+                <span class="studio-tag">${esc(it.studio)}</span>
+                ${it.best_json ? `<span class="json-best-pill">Best .json: ${esc(it.best_json)} (${cats.overall}%)</span>` : ""}
               </div>
               <div class="scene-title">${esc(it.title)}</div>
-              <div class="meta-row">
-                ${it.date ? `<span>&#128197; ${esc(it.date)}</span>` : ""}
-                ${it.duration ? `<span>&#9201; ${esc(it.duration)}</span>` : ""}
-                <span>&#128269; ${it.unique_candidates || cands.length} candidate(s) found</span>
+              <div class="input-url">Input URL: <a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(it.url)}</a></div>
+              <div class="actions">
+                ${it.voe_watch_url ? `<a class="btn voe" href="${esc(it.voe_watch_url)}" target="_blank" rel="noopener">&#9654; Watch on VOE${it.voe_speed_mib_s ? ` (${it.voe_speed_mib_s} MiB/s)` : ""}</a>` : ""}
+                ${it.match_url ? `<a class="btn" href="${esc(it.match_url)}" target="_blank" rel="noopener">Downloaded Source (${esc(it.best_site)})</a>` : ""}
+                <a class="btn primary" href="${esc(it.url)}" target="_blank" rel="noopener">Studio Scene</a>
               </div>
-              ${models ? `<div class="chips">${models}</div>` : ""}
-              <div class="dl-banner ${cls}">
-                <div class="dl-text">${dlText}</div>
-                <div class="dl-actions">
-                  ${it.voe_watch_url ? `<a class="btn voe" href="${esc(it.voe_watch_url)}" target="_blank" rel="noopener">&#9654; Watch on VOE</a>` : ""}
-                  ${it.match_url ? `<a class="btn" href="${esc(it.match_url)}" target="_blank" rel="noopener">Downloaded Source (${esc(it.match_site)})</a>` : ""}
-                  <a class="btn primary" href="${esc(it.url)}" target="_blank" rel="noopener">Studio Scene</a>
-                </div>
-              </div>
+              ${!isMatch && it.reason ? `<div style="color:#fda4af;font-size:0.82rem;margin-top:4px">${esc(it.reason)}</div>` : ""}
             </div>
           </div>
-          <div class="cands-wrap">
-            <div class="cands-header">
-              <div class="cands-title">All Match Probabilities Across Sites (${cands.length} shown)</div>
-              ${cands.length ? `<button class="toggle-btn" onclick="const el=document.getElementById('${cid}'); el.style.display=el.style.display==='none'?'flex':'none';">Toggle Probabilities</button>` : ""}
+
+          <div class="cats-section">
+            <div class="sec-title">
+              <span>5-Category Match Probability &mdash; Best Match (${esc(it.best_json || "None")})</span>
+              <span>Overall 5-Category Average: <strong style="color:#fff">${cats.overall}%</strong>${best ? ` &bull; Score ${best.score} (${best.confidence})` : ""}</span>
             </div>
-            ${cands.length
-              ? `<div class="cand-list" id="${cid}" style="display:${openByDefault ? "flex" : "none"}">${cands.map(renderCandidate).join("")}</div>`
-              : `<div style="color:var(--muted);font-size:0.84rem">No candidate matches found across sitemap databases.</div>`
-            }
+            <div class="cats-grid">
+              ${catCard("1. Upload Date", cats.date, it.date, best ? best.upload_date : "")}
+              ${catCard("2. Models", cats.models, (it.models || []).join(", "), best ? (best.models || []).join(", ") : "")}
+              ${catCard("3. Duration", cats.duration, it.duration, best ? best.duration : "")}
+              ${catCard("4. Title", cats.title, it.title, best ? best.title : "")}
+              ${catCard("5. Thumbnail", cats.thumbnail, "", "", thumbPair)}
+            </div>
+          </div>
+
+          <div class="table-section">
+            <div class="sec-title">
+              <span>Matched .json Sites Comparison (${(it.candidates || []).length} candidates across ${Number(it.total_scanned || 0).toLocaleString()} scanned URLs)</span>
+            </div>
+            ${rows ? `
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Rank</th>
+                      <th>Site .json &amp; Matched Video</th>
+                      <th>Upload Date</th>
+                      <th>Models</th>
+                      <th>Duration</th>
+                      <th>Title</th>
+                      <th>Thumbnail</th>
+                      <th>Overall</th>
+                    </tr>
+                  </thead>
+                  <tbody>${rows}</tbody>
+                </table>
+              </div>` : `<div style="color:var(--muted);font-size:0.84rem">No candidate .json site matches found.</div>`}
           </div>
         </article>`;
     }
 
+    function init() {
+      const total = ITEMS.length;
+      const matched = ITEMS.filter(x => x.status === "matched").length;
+      const unmatched = total - matched;
+      document.getElementById("kTotal").textContent = total;
+      document.getElementById("kMatched").textContent = matched;
+      document.getElementById("kUnmatched").textContent = unmatched;
+      document.getElementById("kRate").textContent = (total ? ((matched / total) * 100).toFixed(1) : "0.0") + "%";
+      document.getElementById("tAll").textContent = total;
+      document.getElementById("tMatched").textContent = matched;
+      document.getElementById("tUnmatched").textContent = unmatched;
+      render();
+    }
+
     function render() {
-      const q = searchQ.trim().toLowerCase();
+      const s = q.trim().toLowerCase();
       const list = ITEMS.filter(it => {
-        if (filterStatus !== "all" && it.status !== filterStatus) return false;
-        if (q) {
-          const hay = `${it.title} ${it.studio} ${(it.models || []).join(" ")} ${it.url} ${it.match_site} ${it.reason} ${(it.candidates || []).map(c => c.host + " " + c.title).join(" ")}`.toLowerCase();
-          if (!hay.includes(q)) return false;
+        if (filterSt !== "all" && it.status !== filterSt) return false;
+        if (s) {
+          const hay = `${it.url} ${it.title} ${it.studio} ${(it.models || []).join(" ")} ${it.best_json} ${(it.candidates || []).map(c => c.source_file + " " + c.title).join(" ")}`.toLowerCase();
+          if (!hay.includes(s)) return false;
         }
         return true;
       });
-      const root = document.getElementById("scenesRoot");
-      root.innerHTML = list.length ? list.map(renderScene).join("") : `<div class="empty">No URLs in this run match the current filter.</div>`;
+      document.getElementById("root").innerHTML = list.length ? list.map(renderScene).join("") : `<div class="empty">No URLs match the current filter.</div>`;
     }
 
-    document.querySelectorAll(".tab").forEach(btn => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
-        btn.classList.add("active");
-        filterStatus = btn.dataset.st;
-        render();
-      });
-    });
-    document.getElementById("searchBox").addEventListener("input", e => {
-      searchQ = e.target.value;
+    document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
+      b.classList.add("active");
+      filterSt = b.dataset.st;
       render();
-    });
-
-    initKpis();
-    render();
+    }));
+    document.getElementById("searchBox").addEventListener("input", e => { q = e.target.value; render(); });
+    init();
   </script>
 </body>
 </html>
@@ -548,7 +572,6 @@ def generate_report(root: Path = ROOT, run_label: str = "") -> tuple[int, int, i
         except Exception:
             pass
 
-    # Fallback: if no current_run_report.json exists, read latest video_finder_results.html directly
     if not raw_items:
         vf_data = extract_videofinder_data(root / "video_finder_results.html")
         if vf_data:
@@ -572,11 +595,10 @@ def generate_report(root: Path = ROOT, run_label: str = "") -> tuple[int, int, i
 
     matched = sum(1 for e in items if e.get("status") == "matched")
     unmatched = len(items) - matched
-    print(f"[report] Current-run report generated: {len(items)} URL(s) (matched={matched}, unmatched={unmatched})", flush=True)
+    print(f"[report] 5-category report generated: {len(items)} URL(s) (matched={matched}, unmatched={unmatched})", flush=True)
     return len(items), matched, unmatched
 
 
 if __name__ == "__main__":
-    import os
     label = os.environ.get("REPORT_RUN_LABEL", "").strip()
     generate_report(ROOT, run_label=label)
