@@ -430,7 +430,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for f in completed_voe_uploaded_urls.txt failed_download_and_upload_errors.txt unmatched_and_low_score_urls.txt current_run_report.json server_download_speed_ranking.txt daily_stream_download_speed_log.txt voe_report_data.json report.html docs/index.html docs/report.html video_finder_results*.html; do
+          for f in completed_voe_uploaded_urls.txt failed_download_and_upload_errors.txt unmatched_and_low_score_urls.txt current_run_report.json voedatabase.json server_download_speed_ranking.txt daily_stream_download_speed_log.txt voe_report_data.json report.html docs/index.html docs/report.html video_finder_results*.html; do
             if [ -f "$f" ]; then
               git add -f "$f"
             fi
