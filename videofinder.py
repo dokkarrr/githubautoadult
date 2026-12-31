@@ -1952,6 +1952,15 @@ def auto_download_best_match(
                             runtime=rt_str,
                             file_size=fsize_str,
                             max_resolution=res_str,
+                            match_rates={
+                                "models": f"{float((match.get('breakdown') or {}).get('models') or 0.0):.1f}/35.0",
+                                "upload_date": f"{float((match.get('breakdown') or {}).get('date') or 0.0):.1f}/30.0",
+                                "duration": f"{float((match.get('breakdown') or {}).get('duration') or 0.0):.1f}/30.0",
+                                "title": f"{float((match.get('breakdown') or {}).get('title') or 0.0):.1f}/30.0",
+                                "thumbnail": f"{float((match.get('breakdown') or {}).get('image') or 0.0):.1f}/25.0",
+                                "total_score": round(float(match.get("score") or 0.0), 2),
+                                "confidence": str(match.get("confidence") or ""),
+                            },
                             voe_no=voe_no,
                         )
                         voe_info = {
