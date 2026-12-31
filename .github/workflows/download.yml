@@ -114,12 +114,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run Direct Download (adult.py)
+      - name: Run Direct Download & VOE Upload (adult.py)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'direct' }}
         env:
           PROXY_URL: ${{ secrets.PROXY_URL }}
+          DIRECT_URL: ${{ inputs.url }}
+          TEST_MODE: ${{ inputs.test_mode || 'false' }}
         run: |
-          if [ -z "${{ inputs.url }}" ]; then
+          if [ -z "$DIRECT_URL" ]; then
             echo "Error: 'url' input is required for direct mode." >&2
             exit 1
           fi
@@ -129,13 +131,63 @@ jobs:
             -c "${{ inputs.connections }}"
             --no-warp
           )
-          if [ "${{ inputs.test_mode }}" = "true" ]; then
+          if [ "$TEST_MODE" = "true" ]; then
             ARGS+=(--test)
           fi
           if [ -n "$PROXY_URL" ]; then
             ARGS+=(--proxy "$PROXY_URL")
           fi
-          python adult.py "${ARGS[@]}" "${{ inputs.url }}"
+          python adult.py "${ARGS[@]}" "$DIRECT_URL"
+
+          if [ "$TEST_MODE" != "true" ]; then
+            python - <<'PY'
+          import os
+          from pathlib import Path
+          import adult
+
+          url = os.environ.get("DIRECT_URL", "").strip()
+          dl_dir = Path("downloads")
+          files = sorted(
+              [p for p in dl_dir.glob("*") if p.is_file() and p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov", ".ts")],
+              key=lambda p: p.stat().st_mtime,
+              reverse=True,
+          )
+          if not files:
+              print("[!] No downloaded video file found in downloads/ for VOE upload.", flush=True)
+              raise SystemExit(1)
+
+          fp = files[0]
+          print(f"[voe-upload] Direct mode uploading {fp.name} ({fp.stat().st_size / 1048576:.2f} MiB)...", flush=True)
+          res = adult.upload_to_voe(str(fp))
+          if res.get("ok"):
+              embed_url = res.get("embed_url") or res.get("watch_url") or ""
+              print(f"[voe-upload] Success -> {embed_url}", flush=True)
+              done_file = Path("completed_voe_uploaded_urls.txt")
+              existing = done_file.read_text(encoding="utf-8", errors="ignore") if done_file.is_file() else ""
+              if url and url not in existing:
+                  with done_file.open("a", encoding="utf-8") as fh:
+                      fh.write(f"{url}\n")
+              gh_sum = os.getenv("GITHUB_STEP_SUMMARY")
+              if gh_sum:
+                  with open(gh_sum, "a", encoding="utf-8") as sf:
+                      sf.write("### Direct Download & VOE Upload\n\n")
+                      sf.write(f"- **Source URL:** {url}\n")
+                      sf.write(f"- **File:** `{fp.name}`\n")
+                      sf.write(f"- **VOE.sx Embed:** {embed_url}\n")
+              try:
+                  fp.unlink(missing_ok=True)
+                  print(f"[cleanup] Deleted local video after VOE upload: {fp.name}", flush=True)
+              except OSError:
+                  pass
+          else:
+              err = str(res.get("error") or "unknown VOE upload error")
+              print(f"[!] VOE upload failed: {err}", flush=True)
+              err_file = Path("failed_download_and_upload_errors.txt")
+              with err_file.open("a", encoding="utf-8") as fh:
+                  fh.write(f"DIRECT_VOE_UPLOAD_FAILED | {url} | {err}\n")
+              raise SystemExit(1)
+          PY
+          fi
 
       - name: Run Auto-Match & VOE Upload from mainstudioinputfile/
         if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'videofinder' && inputs.url == '' && inputs.models == '' && inputs.title == '') }}
