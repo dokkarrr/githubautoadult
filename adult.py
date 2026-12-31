@@ -1663,7 +1663,7 @@ def _aiohttp_range_download(
 
             dest_path.parent.mkdir(parents=True, exist_ok=True)
             if dest_path.exists() and dest_path.stat().st_size == total_size:
-                print(f"[aiohttp-pwrite] Already downloaded: {dest_path}", flush=True)
+                print(f"[aiohttp-pwrite] Already downloaded: {dest_path}  {(urlparse(req_headers.get('Referer') or media_url).netloc or urlparse(final_url).netloc).lower().removeprefix('www.')}", flush=True)
                 return True
 
             # 2. Zero-overhead smart initial concurrency (saves 8-12s per video vs sequential probing!)
@@ -1833,7 +1833,7 @@ def _aiohttp_range_download(
 
             if abort_err or downloaded != total_size:
                 print(
-                    f"[aiohttp+uvloop] Incomplete ({downloaded}/{total_size}, err={abort_err[:1]}); falling back to yt-dlp",
+                    f"[aiohttp+uvloop] Incomplete ({downloaded}/{total_size}, err={abort_err[:1]}); falling back to yt-dlp  {site_label}",
                     flush=True,
                 )
                 part_path.unlink(missing_ok=True)
@@ -1857,7 +1857,7 @@ def _aiohttp_range_download(
     except KeyboardInterrupt:
         raise
     except Exception as exc:
-        print(f"[aiohttp+uvloop] Fallback to native yt-dlp ({exc})", flush=True)
+        print(f"[aiohttp+uvloop] Fallback to native yt-dlp ({exc})  {(urlparse(req_headers.get('Referer') or media_url).netloc).lower().removeprefix('www.')}", flush=True)
         return False
 
 
@@ -2037,7 +2037,7 @@ def _aiohttp_hls_download(
     except KeyboardInterrupt:
         raise
     except Exception as exc:
-        print(f"[aiohttp+uvloop HLS] Fallback to native yt-dlp ({exc})", flush=True)
+        print(f"[aiohttp+uvloop HLS] Fallback to native yt-dlp ({exc})  {(urlparse(req_headers.get('Referer') or m3u8_url).netloc).lower().removeprefix('www.')}", flush=True)
         return False
 
 
@@ -2510,7 +2510,7 @@ def upload_to_voe(file_path: str | Path, api_key: str = VOE_API_KEY) -> dict:
         return {"ok": False, "error": f"Failed to get VOE upload server: {exc}"}
 
     size_mb = fp.stat().st_size / (1024 * 1024)
-    print(f"[voe-upload] Uploading {fp.name} ({size_mb:.2f} MiB) to VOE.sx...", flush=True)
+    print(f"[voe-upload] Uploading {fp.name} ({size_mb:.2f} MiB)  voe.sx", flush=True)
     t0 = time.time()
 
     curl_bin = shutil.which("curl") or shutil.which("curl.exe")
@@ -2564,7 +2564,7 @@ def upload_to_voe(file_path: str | Path, api_key: str = VOE_API_KEY) -> dict:
 
     embed_url = f"https://voe.sx/e/{file_code}"
     watch_url = f"https://voe.sx/{file_code}"
-    print(f"[voe-upload] Uploaded in {elapsed:.1f}s ({speed_mb:.2f} MiB/s) -> {embed_url}", flush=True)
+    print(f"[voe-upload] Uploaded in {elapsed:.1f}s ({speed_mb:.2f} MiB/s) -> {embed_url}  voe.sx", flush=True)
     return {
         "ok": True,
         "file_code": file_code,
