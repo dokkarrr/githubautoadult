@@ -34,12 +34,21 @@ ALIAS_MAP: dict[str, str] = {
     "dp": "digitalplayground",
 }
 
+# Work-wise tracking & queue filenames (single source of truth)
+INPUT_QUEUE_FILE = "mainstudioinputfile/input_studio_urls_queue.txt"
+COMPLETED_URLS_FILE = "completed_voe_uploaded_urls.txt"
+UNMATCHED_LOW_SCORE_FILE = "unmatched_and_low_score_urls.txt"
+FAILED_ERRORS_FILE = "failed_download_and_upload_errors.txt"
+SERVER_SPEED_RANKING_FILE = "server_download_speed_ranking.txt"
+DAILY_STREAM_SPEED_LOG_FILE = "daily_stream_download_speed_log.txt"
+EXTRACTED_MODEL_URLS_FILE = "extracted_model_video_urls.txt"
+
 DEFAULT_CHECKPOINT_FILES: list[str] = [
-    "alreadydownloaduploadedurls.txt",
-    "errors_facing_urls.txt",
-    "video-not-match-low-match.txt",
-    "downloadspeedbyserver.txt",
-    "downloadperstream.txt",
+    COMPLETED_URLS_FILE,
+    FAILED_ERRORS_FILE,
+    UNMATCHED_LOW_SCORE_FILE,
+    SERVER_SPEED_RANKING_FILE,
+    DAILY_STREAM_SPEED_LOG_FILE,
     "current_run_report.json",
     "report.html",
     "docs/index.html",
@@ -205,8 +214,8 @@ def read_url_lines(path: Path) -> set[str]:
 def read_skip_urls(root: Path | None = None) -> tuple[set[str], set[str], set[str]]:
     """Return (done_urls, low_match_urls, combined_skip_urls) supporting both exact & normalized lowercase matching."""
     base = root or Path.cwd()
-    done = read_url_lines(base / "alreadydownloaduploadedurls.txt")
-    low = read_url_lines(base / "video-not-match-low-match.txt")
+    done = read_url_lines(base / "completed_voe_uploaded_urls.txt")
+    low = read_url_lines(base / "unmatched_and_low_score_urls.txt")
     return done, low, done | low
 
 

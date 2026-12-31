@@ -44,10 +44,10 @@ USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
-DEFAULT_STUDIO_URL_FILE = "mainstudioinputfile/inputstudiolink.txt"
-DEFAULT_DONE_URL_FILE = "alreadydownloaduploadedurls.txt"
-DEFAULT_ERROR_URL_FILE = "errors_facing_urls.txt"
-DEFAULT_LOW_MATCH_FILE = "video-not-match-low-match.txt"
+DEFAULT_STUDIO_URL_FILE = "mainstudioinputfile/input_studio_urls_queue.txt"
+DEFAULT_DONE_URL_FILE = "completed_voe_uploaded_urls.txt"
+DEFAULT_ERROR_URL_FILE = "failed_download_and_upload_errors.txt"
+DEFAULT_LOW_MATCH_FILE = "unmatched_and_low_score_urls.txt"
 NA_DB_URL = os.getenv("NA_DB_URL", "https://raw.githubusercontent.com/dokkarrr/adultinfo/main/naughtyamerica.json")
 NA_DB_TOKEN = os.getenv("NA_DB_TOKEN", "")
 
@@ -1533,7 +1533,7 @@ GITHUB_IP_BLOCKED_HOSTS = {
 
 
 
-DEFAULT_SPEED_FILE = "downloadspeedbyserver.txt"
+DEFAULT_SPEED_FILE = "server_download_speed_ranking.txt"
 
 
 def _normalize_server_host(url: str) -> str:
@@ -1548,7 +1548,7 @@ def _record_server_download_speed(
     elapsed_sec: float,
     speed_file: Path | None = None,
 ) -> float | None:
-    """Measure end-to-end download speed (MiB/s) for a server and update downloadspeedbyserver.txt sorted high -> low."""
+    """Measure end-to-end download speed (MiB/s) for a server and update server_download_speed_ranking.txt sorted high -> low."""
     if not file_path or elapsed_sec <= 0:
         return None
     fp = Path(file_path)
@@ -1602,8 +1602,8 @@ def _record_server_download_speed(
         )
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    # Also write/update downloadperstream.txt with ranked summary + everyday per-stream log
-    stream_path = out_path.with_name("downloadperstream.txt")
+    # Also write/update daily_stream_download_speed_log.txt with ranked summary + everyday per-stream log
+    stream_path = out_path.with_name("daily_stream_download_speed_log.txt")
     prev_daily: list[str] = []
     if stream_path.is_file():
         in_log = False
@@ -1846,7 +1846,7 @@ def auto_download_best_match(
 
 
 def read_studio_url_file(path: Path) -> list[str]:
-    """Read one studio scene URL per line from inputstudiolink.txt (ignoring blanks/# comments)."""
+    """Read one studio scene URL per line from input_studio_urls_queue.txt (ignoring blanks/# comments)."""
     urls: list[str] = []
     seen: set[str] = set()
     if not path.is_file():
@@ -1862,7 +1862,7 @@ def read_studio_url_file(path: Path) -> list[str]:
 
 
 def read_low_match_url_set(path: Path) -> set[str]:
-    """Return normalized lowercase URLs already recorded in video-not-match-low-match.txt."""
+    """Return normalized lowercase URLs already recorded in unmatched_and_low_score_urls.txt."""
     if not path.is_file():
         return set()
     urls: set[str] = set()
@@ -1883,7 +1883,7 @@ def append_low_match_url(
     confidence: str = "NO_MATCH",
     reason: str = "",
 ) -> None:
-    """Append a non-matched or low-match URL to video-not-match-low-match.txt (deduplicated)."""
+    """Append a non-matched or low-match URL to unmatched_and_low_score_urls.txt (deduplicated)."""
     u = (url or "").strip()
     if not u:
         return
@@ -1917,7 +1917,7 @@ def read_done_url_set(path: Path) -> set[str]:
 
 
 def append_done_urls(path: Path, urls: list[str], push_to_github: bool = True) -> list[str]:
-    """Append one or more completed URLs (studio URL + downloaded match URL) to alreadydownloaduploadedurls.txt immediately."""
+    """Append one or more completed URLs (studio URL + downloaded match URL) to completed_voe_uploaded_urls.txt immediately."""
     existing = read_done_url_set(path)
     added: list[str] = []
     for raw in urls:
@@ -1940,14 +1940,14 @@ def append_done_urls(path: Path, urls: list[str], push_to_github: bool = True) -
             fh.write(u + "\n")
     print(f"[+] Recorded {len(added)} completed URL(s) in {path.name}: {', '.join(added)}", flush=True)
 
-    # Immediately sync alreadydownloaduploadedurls.txt to GitHub per finished download+upload
+    # Immediately sync completed_voe_uploaded_urls.txt to GitHub per finished download+upload
     if push_to_github and os.getenv("GITHUB_ACTIONS", "").lower() == "true":
         _sync_done_file_to_github(path)
     return added
 
 
 def _sync_done_file_to_github(path: Path) -> None:
-    """Push updated alreadydownloaduploadedurls.txt to GitHub via Contents API right after each video finishes."""
+    """Push updated completed_voe_uploaded_urls.txt to GitHub via Contents API right after each video finishes."""
     gh_tok = os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or ""
     gh_repo = os.getenv("GITHUB_REPOSITORY") or ""
     if not gh_tok or not gh_repo or not path.is_file():
@@ -2011,7 +2011,7 @@ def append_error_url(
     match_url: str = "",
     detail: str = "",
 ) -> None:
-    """Record a failed URL into errors_facing_urls.txt in '<main_url> + <matched_url> = <reason>' format."""
+    """Record a failed URL into failed_download_and_upload_errors.txt in '<main_url> + <matched_url> = <reason>' format."""
     if not path.exists():
         path.write_text("# Format: main inputed url + matched downloaded url = reason of failure or error\n", encoding="utf-8")
     main_u = (studio_url or "none").strip()
@@ -2077,7 +2077,7 @@ def main() -> int:
         skip_hosts |= GITHUB_IP_BLOCKED_HOSTS
     no_open = args.no_open or is_ci
 
-    # Batch studio URL file mode (--url-file or default mainstudioinputfile/inputstudiolink.txt when no single query given)
+    # Batch studio URL file mode (--url-file or default mainstudioinputfile/input_studio_urls_queue.txt when no single query given)
     url_file = args.url_file
     if url_file is None and not any([args.query_json, args.url, args.title, args.models]):
         default_file = Path(__file__).resolve().parent / DEFAULT_STUDIO_URL_FILE
@@ -2102,7 +2102,7 @@ def main() -> int:
             flush=True,
         )
         if not pending_urls:
-            print("[+] All URLs in inputstudiolink.txt are already downloaded & uploaded!")
+            print("[+] All URLs in input_studio_urls_queue.txt are already downloaded & uploaded!")
             return 0
 
         completed_batch_files: list[Path] = []
@@ -2244,7 +2244,7 @@ def main() -> int:
 
 
 def _run_single_query(args: argparse.Namespace, skip_hosts: set[str], no_open: bool) -> tuple[int, dict | None]:
-    # Skip immediately if this single URL is already in alreadydownloaduploadedurls.txt
+    # Skip immediately if this single URL is already in completed_voe_uploaded_urls.txt
     if args.url and hasattr(args, "done_file") and args.done_file:
         already_done = read_done_url_set(args.done_file)
         if args.url.strip().rstrip("/").lower() in already_done:
@@ -2277,7 +2277,7 @@ def _run_single_query(args: argparse.Namespace, skip_hosts: set[str], no_open: b
             f"   {rec.get('url', '')}"
         )
 
-    # Record NO_MATCH or LOW_MATCH URLs in video-not-match-low-match.txt so future runs auto-skip them
+    # Record NO_MATCH or LOW_MATCH URLs in unmatched_and_low_score_urls.txt so future runs auto-skip them
     if args.url and hasattr(args, "low_match_file") and args.low_match_file:
         top_score = float(matches[0].get("score") or 0.0) if matches else 0.0
         top_conf = str(matches[0].get("confidence") or "NO_MATCH") if matches else "NO_MATCH"

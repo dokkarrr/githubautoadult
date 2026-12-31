@@ -202,8 +202,8 @@ jobs:
               except Exception as exc:
                   print(f"[warn] Could not read {jf}: {exc}", flush=True)
 
-          # 2. Read mainstudioinputfile/inputstudiolink.txt (with root fallback)
-          for inl in (Path("mainstudioinputfile/inputstudiolink.txt"), Path("inputstudiolink.txt")):
+          # 2. Read mainstudioinputfile/input_studio_urls_queue.txt (with root fallback)
+          for inl in (Path("mainstudioinputfile/input_studio_urls_queue.txt"), Path("input_studio_urls_queue.txt")):
               if inl.exists():
                   raw_lines = [
                       {"url": l.strip()}
@@ -372,12 +372,12 @@ jobs:
           REPORT_RUN_LABEL: "Auto Run #${{ github.run_number }}"
         run: python generate_report.py
 
-      - name: Save tracking files (alreadydownloaduploadedurls.txt & errors_facing_urls.txt) back to repo
+      - name: Save tracking files (completed_voe_uploaded_urls.txt & failed_download_and_upload_errors.txt) back to repo
         if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for f in alreadydownloaduploadedurls.txt errors_facing_urls.txt video-not-match-low-match.txt current_run_report.json downloadspeedbyserver.txt downloadperstream.txt voe_report_data.json report.html docs/index.html docs/report.html video_finder_results*.html; do
+          for f in completed_voe_uploaded_urls.txt failed_download_and_upload_errors.txt unmatched_and_low_score_urls.txt current_run_report.json server_download_speed_ranking.txt daily_stream_download_speed_log.txt voe_report_data.json report.html docs/index.html docs/report.html video_finder_results*.html; do
             if [ -f "$f" ]; then
               git add -f "$f"
             fi

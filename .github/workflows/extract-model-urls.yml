@@ -56,12 +56,12 @@ on:
         required: false
         default: ""
       max_urls:
-        description: "Max URLs to write into onlymodelvideourl.txt (0 = ALL matching URLs)"
+        description: "Max URLs to write into extracted_model_video_urls.txt (0 = ALL matching URLs)"
         type: string
         required: false
         default: "0"
       exclude_already_uploaded:
-        description: "Skip URLs already listed in alreadydownloaduploadedurls.txt (default: false = collect ALL)"
+        description: "Skip URLs already listed in completed_voe_uploaded_urls.txt (default: false = collect ALL)"
         type: boolean
         default: false
 
@@ -90,7 +90,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Extract model-wise video URLs into onlymodelvideourl.txt (no download / no upload)
+      - name: Extract model-wise video URLs into extracted_model_video_urls.txt (no download / no upload)
         env:
           MODELS_IN: ${{ inputs.models }}
           SOURCE_TYPE: ${{ inputs.source_type || 'adultinfo_studios' }}
@@ -119,7 +119,7 @@ jobs:
 
           done_urls: set[str] = set()
           if exclude_uploaded:
-              done_urls = sc.read_url_lines(Path("alreadydownloaduploadedurls.txt"))
+              done_urls = sc.read_url_lines(Path("completed_voe_uploaded_urls.txt"))
 
           if multi_raw:
               sel_list = [sc.norm_studio(x) for x in multi_raw.split(",") if x.strip()]
@@ -237,7 +237,7 @@ jobs:
                           counts_by_src.append((f"dailysitemap/{jf.name}", added))
                       print(f"[+] dailysitemap/{jf.name}: scanned {scanned:,}, matched {added:,}", flush=True)
 
-          out_path = Path("onlymodelvideourl.txt")
+          out_path = Path("extracted_model_video_urls.txt")
           header = [
               f"# Model Video URLs: {models_raw}",
               f"# Source: {source_type} | Selection: {multi_raw or single_raw} | Total URLs: {len(found_urls)}",
@@ -248,25 +248,25 @@ jobs:
           summary = os.environ.get("GITHUB_STEP_SUMMARY")
           if summary:
               with open(summary, "a", encoding="utf-8") as sf:
-                  sf.write(f"## Extracted Model Video URLs (`onlymodelvideourl.txt`)\n\n")
+                  sf.write(f"## Extracted Model Video URLs (`extracted_model_video_urls.txt`)\n\n")
                   sf.write(f"- **Models:** `{models_raw}`\n")
                   sf.write(f"- **Total URLs Extracted:** **{len(found_urls):,}**\n")
-                  sf.write(f"- **File:** https://github.com/dokkarrr/githubautoadult/blob/main/onlymodelvideourl.txt\n\n")
+                  sf.write(f"- **File:** https://github.com/dokkarrr/githubautoadult/blob/main/extracted_model_video_urls.txt\n\n")
                   if counts_by_src:
                       sf.write("| Source | Matched URLs |\n|---|---:|\n")
                       for src, cnt in counts_by_src:
                           sf.write(f"| `{src}` | {cnt:,} |\n")
           PY
 
-      - name: Commit and push onlymodelvideourl.txt
+      - name: Commit and push extracted_model_video_urls.txt
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f onlymodelvideourl.txt
+          git add -f extracted_model_video_urls.txt
           if ! git diff --cached --quiet; then
-            git commit -m "Extract model video URLs (${{ inputs.models }}) into onlymodelvideourl.txt [skip ci]"
+            git commit -m "Extract model video URLs (${{ inputs.models }}) into extracted_model_video_urls.txt [skip ci]"
             git pull --rebase -X theirs origin main || { git rebase --abort || true; git fetch origin main; git merge -X ours origin/main --no-edit || true; }
             git push origin HEAD:main
           else
-            echo "No changes to onlymodelvideourl.txt"
+            echo "No changes to extracted_model_video_urls.txt"
           fi
