@@ -146,6 +146,7 @@ jobs:
           NA_DB_TOKEN: ${{ secrets.NA_DB_TOKEN }}
           PROXIES: ${{ secrets.PROXIES }}
           PROXY_URL: ${{ secrets.PROXY_URL }}
+          RUN_NUMBER: ${{ github.run_number }}
           STUDIO_SINGLE: ${{ inputs.studio || 'naughtyamerica' }}
           STUDIOS_MULTI: ${{ inputs.studios || '' }}
           FILTER_MODELS: ${{ inputs.models || '' }}
@@ -158,187 +159,42 @@ jobs:
           TEST_MODE: ${{ inputs.test_mode || 'false' }}
         run: |
           python - <<'PY'
-          import json, os, re, subprocess, sys, urllib.request
-          from concurrent.futures import ThreadPoolExecutor
+          import json, os, subprocess, sys
           from datetime import datetime, timezone
           from pathlib import Path
-          from urllib.parse import urlparse
           import generate_report as gr
+          import studio_catalog as sc
 
-          ALL_STUDIOS = [
-              "naughtyamerica", "brazzers", "vixen", "bellesa", "bellesahouse",
-              "nubilefilms", "nubilesporn", "blacked", "blackedraw", "tushy",
-              "tushyraw", "deeper", "slayed", "milfy", "wifey", "realitykings",
-              "mofos", "twistys", "babes", "digitalplayground", "fakehub",
-              "sexyhub", "teamskeet", "momsteachsex", "nfbusty",
-              "girlsonlyporn", "hotcrazymess", "thatsitcomshow",
-          ]
-
-          ALIAS_MAP = {
-              "naughty america": "naughtyamerica",
-              "na": "naughtyamerica",
-              "brazzer": "brazzers",
-              "vixxen": "vixen",
-              "nubile": "nubilefilms",
-              "nubiles": "nubilesporn",
-              "bellesha": "bellesa",
-              "rk": "realitykings",
-              "dp": "digitalplayground",
-          }
-
-          def norm_studio(s: str) -> str:
-              k = s.strip().lower().removesuffix(".json")
-              return ALIAS_MAP.get(k, k)
-
-          multi_raw = os.environ.get("STUDIOS_MULTI", "").strip()
-          single_raw = os.environ.get("STUDIO_SINGLE", "naughtyamerica").strip()
-
-          if multi_raw:
-              raw_list = [norm_studio(x) for x in multi_raw.split(",") if x.strip()]
-              selected = ALL_STUDIOS if "all" in raw_list else raw_list
-          else:
-              s = norm_studio(single_raw)
-              selected = ALL_STUDIOS if s == "all" else [s]
-
+          selected = sc.resolve_selected_studios(
+              single=os.environ.get("STUDIO_SINGLE", "naughtyamerica"),
+              multi=os.environ.get("STUDIOS_MULTI", ""),
+          )
           max_urls_raw = os.environ.get("MAX_URLS", "30").strip()
           max_urls = int(max_urls_raw) if max_urls_raw.isdigit() else 30
 
-          done_file = Path("alreadydownloaduploadedurls.txt")
-          def read_done() -> set[str]:
-              if not done_file.exists():
-                  return set()
-              return {
-                  l.strip()
-                  for l in done_file.read_text(encoding="utf-8", errors="ignore").splitlines()
-                  if l.strip() and not l.strip().startswith("#")
-              }
-
-          done_urls = read_done()
-          low_file = Path("video-not-match-low-match.txt")
-          low_urls = set()
-          if low_file.exists():
-              for _l in low_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-                  _s = _l.strip()
-                  if _s and not _s.startswith("#"):
-                      low_urls.add(_s.split("|", 1)[0].strip().split()[0].strip())
-          skip_urls = done_urls | low_urls
+          done_urls, low_urls, skip_urls = sc.read_skip_urls()
+          model_matchers = sc.compile_model_matchers(os.environ.get("FILTER_MODELS", ""))
+          if model_matchers:
+              print(f"[+] Model filter active: {[t for t, _ in model_matchers]} (matches models, title & URL slug variants)", flush=True)
 
           # Fresh per-run report list (ONLY current run URLs + all candidate probabilities)
           current_run_items = []
           current_run_file = Path("current_run_report.json")
           current_run_file.write_text("[]", encoding="utf-8")
 
-          def parse_adultinfo_json(raw_text: str) -> list[dict]:
-              items = []
-              cur = {}
-              def _flush():
-                  nonlocal cur
-                  if cur.get("url"):
-                      items.append(cur)
-                  cur = {}
-              def _hook(pairs):
-                  for k, v in pairs:
-                      kl = str(k).strip().lower()
-                      val = str(v).strip() if v is not None else ""
-                      if kl.startswith("video no of this page"):
-                          _flush()
-                      elif kl == "video url":
-                          if cur.get("url"):
-                              _flush()
-                          cur["url"] = val
-                      elif kl.startswith("video title"):
-                          parts = [p.strip() for p in val.split("|")]
-                          if len(parts) >= 1 and parts[0]:
-                              cur["title"] = parts[0]
-                          if len(parts) >= 2 and parts[1]:
-                              cur["models"] = parts[1]
-                          if len(parts) >= 3 and parts[2]:
-                              cur["date"] = parts[2]
-                          if len(parts) >= 4 and parts[3]:
-                              cur["duration"] = parts[3]
-                      elif "thumnail" in kl or "thumbnail" in kl:
-                          cur["image"] = val
-                  _flush()
-                  return {}
-              try:
-                  json.loads(raw_text, object_pairs_hook=_hook)
-              except Exception:
-                  pass
-              if items:
-                  return items
-              data = json.loads(raw_text)
-              raw = data.get("items") if isinstance(data, dict) else (data if isinstance(data, list) else [])
-              return [it for it in (raw or []) if isinstance(it, dict) and it.get("url")]
-
-          def fetch_studio_items(studio: str) -> list[dict]:
-              local_ai = Path(f"_adultinfo/{studio}.json")
-              if local_ai.is_file():
-                  return parse_adultinfo_json(local_ai.read_text(encoding="utf-8", errors="replace"))
-              raw_url = f"https://raw.githubusercontent.com/dokkarrr/adultinfo/main/{studio}.json"
-              try:
-                  req = urllib.request.Request(raw_url, headers={"User-Agent": "Mozilla/5.0"})
-                  raw_text = urllib.request.urlopen(req, timeout=45).read().decode("utf-8", errors="replace")
-                  return parse_adultinfo_json(raw_text)
-              except Exception as exc:
-                  local_fb = Path(f"mainstudioinputfile/{studio}.json")
-                  if local_fb.exists():
-                      print(f"[warn] Remote fetch failed for {studio} ({exc}); using local {local_fb}", flush=True)
-                      return parse_adultinfo_json(local_fb.read_text(encoding="utf-8", errors="replace"))
-                  print(f"[err] Could not fetch {raw_url}: {exc}", flush=True)
-                  return []
-
-          def compile_model_matchers(raw: str):
-              out = []
-              for part in (raw or "").split(","):
-                  s = part.strip()
-                  if not s:
-                      continue
-                  tok = re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
-                  comp = re.sub(r"[^a-z0-9]+", "", s.lower())
-                  if tok or comp:
-                      out.append((tok, comp))
-              return out
-
-          def item_matches_models(it: dict, matchers) -> bool:
-              if not matchers:
-                  return True
-              u = str(it.get("url") or "")
-              t = str(it.get("title") or "")
-              rm = it.get("models") or ""
-              mlist = [str(x).strip() for x in rm if str(x).strip()] if isinstance(rm, list) else [x.strip() for x in str(rm).split(",") if x.strip()]
-              mcomps = {re.sub(r"[^a-z0-9]+", "", x.lower()) for x in mlist}
-              path = urlparse(u).path or ""
-              hay_w = " " + re.sub(r"[^a-z0-9]+", " ", f"{t} {path} {' '.join(mlist)}".lower()).strip() + " "
-              hay_c = re.sub(r"[^a-z0-9]+", "", f"{t} {path}".lower())
-              for tok, comp in matchers:
-                  if comp and comp in mcomps:
-                      return True
-                  if tok and f" {tok} " in hay_w:
-                      return True
-                  if len(comp) >= 6 and comp in hay_c:
-                      return True
-              return False
-
-          filter_models_raw = os.environ.get("FILTER_MODELS", "").strip()
-          model_matchers = compile_model_matchers(filter_models_raw)
-          if model_matchers:
-              print(f"[+] Model filter active: {[t for t, _ in model_matchers]} (matches models, title & URL slug variants)", flush=True)
-
-          # Fetch selected studio JSONs in parallel for fast multi-studio / all-studio scanning
-          with ThreadPoolExecutor(max_workers=min(8, max(1, len(selected)))) as pool:
-              fetched_studios = list(zip(selected, pool.map(fetch_studio_items, selected)))
-
+          fetched_studios = sc.fetch_studios_parallel(selected)
           queue = []
-          seen = set()
+          seen: set[str] = set()
           for st, items in fetched_studios:
               added = 0
               for it in items:
                   url = str(it.get("url") or "").strip()
-                  if not url or url in seen or url in skip_urls:
+                  norm_u = url.rstrip("/").lower()
+                  if not url or norm_u in seen or sc.url_in_set(url, skip_urls):
                       continue
-                  if model_matchers and not item_matches_models(it, model_matchers):
+                  if model_matchers and not sc.item_matches_models(it, model_matchers):
                       continue
-                  seen.add(url)
+                  seen.add(norm_u)
                   queue.append((st, it))
                   added += 1
                   if max_urls > 0 and len(queue) >= max_urls:
@@ -347,7 +203,7 @@ jobs:
               if max_urls > 0 and len(queue) >= max_urls:
                   break
 
-          print(f"[+] Total selected queue: {len(queue)} URL(s) (max_urls={max_urls}, already_done={len(done_urls):,})", flush=True)
+          print(f"[+] Total selected queue: {len(queue)} URL(s) (max_urls={max_urls}, skipped_done={len(done_urls)//2:,}, skipped_low={len(low_urls)//2:,})", flush=True)
           if not queue:
               sys.exit(0)
 
@@ -356,6 +212,10 @@ jobs:
           cleanup = os.environ.get("CLEANUP_EVERY", "10")
           test_mode = os.environ.get("TEST_MODE", "false").lower() == "true"
           proxy = os.environ.get("PROXY_URL", "").strip()
+          ms = os.environ.get("MATCH_SITES", "").strip() or os.environ.get("MATCH_SITE", "all").strip()
+          run_num = os.environ.get("RUN_NUMBER", "")
+          studio_label = os.environ.get("STUDIOS_MULTI", "").strip() or os.environ.get("STUDIO_SINGLE", "naughtyamerica")
+          run_label = f"Run #{run_num} ({studio_label})"
 
           vf_html = Path("video_finder_results.html")
           for idx, (st, it) in enumerate(queue, 1):
@@ -373,6 +233,7 @@ jobs:
                   "-f", fmt,
                   "-c", conns,
                   "--cleanup-every", cleanup,
+                  "--studio", st,
                   "--url", url,
               ]
               raw_models = it.get("models") or ""
@@ -395,7 +256,6 @@ jobs:
                   cmd.extend(["--image", poster])
               if test_mode:
                   cmd.append("--download-test")
-              ms = os.environ.get("MATCH_SITES", "").strip() or os.environ.get("MATCH_SITE", "all").strip()
               if ms and ms.lower() != "all":
                   cmd.extend(["--match-sites", ms])
               if proxy:
@@ -404,7 +264,7 @@ jobs:
               print(f"[{idx}/{len(queue)}] [{st}] {title or url}", flush=True)
               rc = subprocess.call(cmd)
               vf_data = gr.extract_videofinder_data(vf_html) or {}
-              now_done = read_done()
+              now_done, _, _ = sc.read_skip_urls()
               current_run_items.append({
                   "url": url,
                   "studio": st,
@@ -413,13 +273,20 @@ jobs:
                   "date": rel_date,
                   "duration": dur_str,
                   "image": poster,
-                  "matched": url in now_done,
+                  "matched": sc.url_in_set(url, now_done),
                   "videofinder": vf_data,
                   "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               })
               current_run_file.write_text(json.dumps(current_run_items, indent=2, ensure_ascii=False), encoding="utf-8")
               if rc != 0:
                   print(f"  [warn] videofinder.py exited {rc} for {url}", flush=True)
+
+              # Crash-safe incremental checkpoint & live report.html push every 5 URLs
+              if idx % 5 == 0 and idx < len(queue):
+                  sc.git_checkpoint(
+                      message=f"Checkpoint {idx}/{len(queue)} VOE report & tracking ({run_label})",
+                      run_label=run_label,
+                  )
           PY
 
       - name: Generate current-run GitHub Pages report.html (docs/index.html & docs/report.html)
@@ -440,7 +307,7 @@ jobs:
           done
           if ! git diff --cached --quiet; then
             git commit -m "Update current-run VOE report.html (Run #${{ github.run_number }})"
-            git pull --rebase origin main || true
+            git pull --rebase -X theirs origin main || { git rebase --abort || true; git fetch origin main; git merge -X ours origin/main --no-edit || true; }
             git push origin HEAD:main || true
           fi
 

@@ -143,6 +143,7 @@ jobs:
           NA_DB_TOKEN: ${{ secrets.NA_DB_TOKEN }}
           PROXIES: ${{ secrets.PROXIES }}
           PROXY_URL: ${{ secrets.PROXY_URL }}
+          RUN_NUMBER: ${{ github.run_number }}
           FORMAT: ${{ inputs.format || 'bestvideo+bestaudio/best' }}
           CONNECTIONS: ${{ inputs.connections || '8' }}
           CLEANUP_EVERY: ${{ inputs.cleanup_every || '10' }}
@@ -152,25 +153,18 @@ jobs:
         run: |
           python - <<'PY'
           import json, os, subprocess, sys
+          from datetime import datetime, timezone
           from pathlib import Path
-
-          done_file = Path("alreadydownloaduploadedurls.txt")
-          done_urls = set()
-          if done_file.exists():
-              done_urls = {l.strip() for l in done_file.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip() and not l.strip().startswith("#")}
-          low_file = Path("video-not-match-low-match.txt")
-          if low_file.exists():
-              for _l in low_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-                  _s = _l.strip()
-                  if _s and not _s.startswith("#"):
-                      done_urls.add(_s.split("|", 1)[0].strip().split()[0].strip())
           import generate_report as gr
+          import studio_catalog as sc
+
+          done_urls, low_urls, skip_urls = sc.read_skip_urls()
           cur_run_file = Path("current_run_report.json")
           cur_run_items = []
           cur_run_file.write_text("[]", encoding="utf-8")
 
           queue = []
-          seen = set()
+          seen: set[str] = set()
 
           def add_items(src_label, raw_items):
               added = 0
@@ -178,15 +172,16 @@ jobs:
                   if not isinstance(item, dict):
                       continue
                   url = str(item.get("url") or "").strip()
-                  if not url or url in seen:
+                  norm_u = url.rstrip("/").lower()
+                  if not url or norm_u in seen:
                       continue
                   status = str(item.get("status") or "").strip().lower()
                   if status == "upcoming":
                       print(f"SKIP (upcoming, {src_label}): {url}")
                       continue
-                  if url in done_urls:
+                  if sc.url_in_set(url, skip_urls):
                       continue
-                  seen.add(url)
+                  seen.add(norm_u)
                   queue.append((src_label, item))
                   added += 1
               print(f"Loaded {added} pending item(s) from {src_label}")
@@ -217,7 +212,7 @@ jobs:
                   ]
                   add_items(str(inl), raw_lines)
 
-          print(f"Total pending queue: {len(queue)} item(s) ({len(done_urls)} already done)")
+          print(f"Total pending queue: {len(queue)} item(s) ({len(done_urls)//2} uploaded, {len(low_urls)//2} low/no-match skipped)")
           if not queue:
               sys.exit(0)
 
@@ -226,7 +221,10 @@ jobs:
           cleanup = os.environ.get("CLEANUP_EVERY", "10")
           test_mode = os.environ.get("TEST_MODE", "false").lower() == "true"
           proxy = os.environ.get("PROXY_URL", "").strip()
+          ms = os.environ.get("MATCH_SITES", "").strip() or os.environ.get("MATCH_SITE", "all").strip()
+          run_label = f"Auto Run #{os.environ.get('RUN_NUMBER', '')}"
 
+          vf_html = Path("video_finder_results.html")
           for idx, (src_label, item) in enumerate(queue, 1):
               url = str(item.get("url") or "").strip()
               studio = str(item.get("studio") or "").lower()
@@ -250,13 +248,16 @@ jobs:
               ]
 
               raw_models = item.get("models") or []
-              models = ", ".join(str(m).strip() for m in raw_models if str(m).strip()) if isinstance(raw_models, list) else str(raw_models).strip()
+              models_list = [str(m).strip() for m in raw_models if str(m).strip()] if isinstance(raw_models, list) else [m.strip() for m in str(raw_models).split(",") if m.strip()]
+              models = ", ".join(models_list)
               title = str(item.get("title") or "").strip()
               rel_date = str(item.get("release_date") or item.get("upload_date") or "").strip()
               dur_sec = item.get("duration_seconds")
               dur_str = str(int(dur_sec)) if isinstance(dur_sec, (int, float)) and dur_sec > 0 else str(item.get("video_length") or "").strip()
               poster = str(item.get("poster_image") or item.get("image") or "").strip()
 
+              if studio:
+                  cmd.extend(["--studio", studio])
               if models:
                   cmd.extend(["--models", models])
               if title:
@@ -273,22 +274,42 @@ jobs:
 
               if test_mode:
                   cmd.append("--download-test")
-              ms = os.environ.get("MATCH_SITES", "").strip() or os.environ.get("MATCH_SITE", "all").strip()
               if ms and ms.lower() != "all":
                   cmd.extend(["--match-sites", ms])
               if proxy:
                   cmd.extend(["--proxy", proxy])
 
-              vf_html = Path("video_finder_results.html")
               if vf_html.exists():
-                  try: vf_html.unlink()
-                  except OSError: pass
+                  try:
+                      vf_html.unlink()
+                  except OSError:
+                      pass
               rc = subprocess.call(cmd)
               vf_data = gr.extract_videofinder_data(vf_html) or {}
-              cur_run_items.append({"url": url, "studio": studio, "title": title, "date": rel_date, "duration": dur_str, "image": poster, "videofinder": vf_data})
+              now_done, _, _ = sc.read_skip_urls()
+              q_meta = vf_data.get("query") or {}
+              cur_run_items.append({
+                  "url": url,
+                  "studio": studio or str(q_meta.get("studio") or ""),
+                  "title": title or str(q_meta.get("title") or ""),
+                  "models": models_list or list(q_meta.get("models") or []),
+                  "date": rel_date or str(q_meta.get("upload_date") or ""),
+                  "duration": dur_str or (str(q_meta.get("duration_sec")) if q_meta.get("duration_sec") else ""),
+                  "image": poster or str(q_meta.get("image_path") or ""),
+                  "matched": sc.url_in_set(url, now_done),
+                  "videofinder": vf_data,
+                  "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              })
               cur_run_file.write_text(json.dumps(cur_run_items, indent=2, ensure_ascii=False), encoding="utf-8")
               if rc != 0:
                   print(f"  [warn] videofinder.py exited {rc} for {url}")
+
+              # Crash-safe incremental checkpoint & live report.html push every 5 URLs
+              if idx % 5 == 0 and idx < len(queue):
+                  sc.git_checkpoint(
+                      message=f"Checkpoint {idx}/{len(queue)} Auto-Download report & tracking ({run_label})",
+                      run_label=run_label,
+                  )
           PY
 
       - name: Run Manual Video Finder (videofinder.py)
@@ -298,7 +319,11 @@ jobs:
           NA_DB_TOKEN: ${{ secrets.NA_DB_TOKEN }}
           PROXIES: ${{ secrets.PROXIES }}
           PROXY_URL: ${{ secrets.PROXY_URL }}
+          IN_URL: ${{ inputs.url }}
+          IN_MODELS: ${{ inputs.models }}
+          IN_TITLE: ${{ inputs.title }}
         run: |
+          rm -f video_finder_results.html
           ARGS=(
             --no-open
             --no-warp
@@ -315,9 +340,36 @@ jobs:
           if [ -n "$MS" ] && [ "$MS" != "all" ]; then ARGS+=(--match-sites "$MS"); fi
           if [ -n "$PROXY_URL" ]; then ARGS+=(--proxy "$PROXY_URL"); fi
           python videofinder.py "${ARGS[@]}"
+          python - <<'PY'
+          import json, os
+          from datetime import datetime, timezone
+          from pathlib import Path
+          import generate_report as gr
+          import studio_catalog as sc
+
+          vf_data = gr.extract_videofinder_data(Path("video_finder_results.html")) or {}
+          q_meta = vf_data.get("query") or {}
+          url = os.environ.get("IN_URL", "").strip() or str(q_meta.get("url") or "")
+          now_done, _, _ = sc.read_skip_urls()
+          item = {
+              "url": url,
+              "studio": str(q_meta.get("studio") or ""),
+              "title": os.environ.get("IN_TITLE", "").strip() or str(q_meta.get("title") or ""),
+              "models": [m.strip() for m in os.environ.get("IN_MODELS", "").split(",") if m.strip()] or list(q_meta.get("models") or []),
+              "date": str(q_meta.get("upload_date") or ""),
+              "duration": str(q_meta.get("duration_sec") or ""),
+              "image": str(q_meta.get("image_path") or ""),
+              "matched": bool(url) and sc.url_in_set(url, now_done),
+              "videofinder": vf_data,
+              "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          Path("current_run_report.json").write_text(json.dumps([item], indent=2, ensure_ascii=False), encoding="utf-8")
+          PY
 
       - name: Generate static GitHub Pages report.html
         if: always()
+        env:
+          REPORT_RUN_LABEL: "Auto Run #${{ github.run_number }}"
         run: python generate_report.py
 
       - name: Save tracking files (alreadydownloaduploadedurls.txt & errors_facing_urls.txt) back to repo
@@ -332,7 +384,7 @@ jobs:
           done
           if ! git diff --cached --quiet; then
             git commit -m "Update URL tracking & GitHub Pages report.html (Run #${{ github.run_number }})"
-            git pull --rebase origin main || true
+            git pull --rebase -X theirs origin main || { git rebase --abort || true; git fetch origin main; git merge -X ours origin/main --no-edit || true; }
             git push origin HEAD:main || true
           fi
 

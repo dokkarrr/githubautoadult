@@ -52,6 +52,15 @@ NA_DB_URL = os.getenv("NA_DB_URL", "https://raw.githubusercontent.com/dokkarrr/a
 NA_DB_TOKEN = os.getenv("NA_DB_TOKEN", "")
 
 _NA_DB_CACHE: list[dict[str, str]] | None = None
+_ADULTINFO_STUDIOS: set[str] = {
+    "naughtyamerica", "brazzers", "vixen", "bellesa", "bellesahouse",
+    "nubilefilms", "nubilesporn", "blacked", "blackedraw", "tushy",
+    "tushyraw", "deeper", "slayed", "milfy", "wifey", "realitykings",
+    "mofos", "twistys", "babes", "digitalplayground", "fakehub",
+    "sexyhub", "teamskeet", "momsteachsex", "nfbusty",
+    "girlsonlyporn", "hotcrazymess", "thatsitcomshow",
+}
+_STUDIO_DB_INDEX_CACHE: dict[str, tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]] = {}
 
 
 @dataclass
@@ -140,24 +149,99 @@ def parse_iso_duration(iso_str: str) -> int | None:
 
 
 def _parse_na_db_entries(raw: str) -> list[dict[str, str]]:
-    """Parse naughtyamerica.json preserving duplicate keys inside each page object."""
+    """Parse adultinfo duplicate-key page JSON preserving all video entries."""
     entries: list[dict[str, str]] = []
 
     def hook(pairs: list[tuple[str, object]]) -> dict:
         cur: dict[str, str] = {}
         for k, v in pairs:
-            if k == "video url":
+            kl = str(k).strip().lower()
+            val = str(v).strip() if v is not None else ""
+            if kl.startswith("video no of this page"):
                 if cur.get("video url"):
                     entries.append(cur)
-                cur = {"video url": str(v)}
-            elif k in ("video title, model name, date runtitme", "main video thumnail url"):
-                cur[k] = str(v)
+                cur = {}
+            elif kl in ("video url", "url") and val.startswith(("http://", "https://")):
+                if cur.get("video url"):
+                    entries.append(cur)
+                cur = {"video url": val}
+            elif kl.startswith("video title"):
+                cur["video title, model name, date runtitme"] = val
+            elif "thumnail" in kl or "thumbnail" in kl:
+                cur["main video thumnail url"] = val
         if cur.get("video url"):
             entries.append(cur)
         return {}
 
     json.loads(raw, object_pairs_hook=hook)
     return entries
+
+
+def _extract_scene_id_from_url(url: str) -> str:
+    parsed = urlparse(url.strip())
+    parts = [p for p in parsed.path.split("/") if p]
+    slug = unquote(parts[-1]) if parts else ""
+    m_id = re.search(r"-(\d{4,})$", slug)
+    if m_id:
+        return m_id.group(1)
+    m_path = re.search(r"/(?:video|videos|scene|release)/(\d{4,})", parsed.path)
+    return m_path.group(1) if m_path else ""
+
+
+def _get_cached_adultinfo_index(studio: str) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
+    """O(1) cached URL + scene_id index for all 28 dokkarrr/adultinfo studio JSONs."""
+    key = re.sub(r"[^a-z0-9]+", "", (studio or "").lower())
+    if not key:
+        return {}, {}
+    cached = _STUDIO_DB_INDEX_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    base_dir = Path(__file__).resolve().parent
+    raw_text = ""
+    src_label = ""
+    for local_p in (
+        base_dir / "_adultinfo" / f"{key}.json",
+        base_dir / "mainstudioinputfile" / f"{key}.json",
+    ):
+        if local_p.is_file():
+            try:
+                raw_text = local_p.read_text(encoding="utf-8", errors="replace")
+                src_label = str(local_p.relative_to(base_dir))
+                break
+            except Exception:
+                pass
+
+    if not raw_text and key in _ADULTINFO_STUDIOS:
+        pub_url = f"https://raw.githubusercontent.com/dokkarrr/adultinfo/main/{key}.json"
+        for attempt in range(2):
+            try:
+                req = urllib.request.Request(pub_url, headers={"User-Agent": USER_AGENT})
+                raw_text = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", errors="replace")
+                src_label = f"dokkarrr/adultinfo/{key}.json"
+                break
+            except Exception:
+                time.sleep(1.0 * (attempt + 1))
+
+    url_map: dict[str, dict[str, str]] = {}
+    id_map: dict[str, dict[str, str]] = {}
+    if raw_text:
+        try:
+            entries = _parse_na_db_entries(raw_text)
+            for it in entries:
+                u = str(it.get("video url") or "").strip().rstrip("/").lower()
+                if u:
+                    url_map[u] = it
+                    sid = _extract_scene_id_from_url(u)
+                    if sid and sid not in id_map:
+                        id_map[sid] = it
+            if url_map:
+                print(f"[+] Indexed {len(url_map):,} scenes from {src_label} (O(1) cache)", flush=True)
+        except Exception as exc:
+            print(f"[!] Could not index {src_label}: {exc}", flush=True)
+
+    _STUDIO_DB_INDEX_CACHE[key] = (url_map, id_map)
+    return url_map, id_map
 
 
 def get_na_db_entries() -> list[dict[str, str]]:
@@ -521,10 +605,16 @@ def _parse_adultinfo_record(matched: dict[str, str]) -> dict:
 
 
 def lookup_local_studio_db(studio: str, url: str, scene_id: str) -> dict | None:
-    """Look up scene metadata in local studio DB JSONs (mainstudioinputfile/, root, dailysitemap/, adultupdates/) before hitting the web."""
+    """Look up scene metadata in O(1) cached _adultinfo/<studio>.json first, then local DB JSONs before hitting the web."""
     if not studio:
         return None
     target_url = url.strip().rstrip("/").lower()
+    url_map, id_map = _get_cached_adultinfo_index(studio)
+    if url_map or id_map:
+        matched = url_map.get(target_url) or (id_map.get(scene_id) if scene_id else None)
+        if matched:
+            print(f"[+] Loaded scene metadata from O(1) {studio} DB cache ({len(url_map):,} videos)!", flush=True)
+            return _parse_adultinfo_record(matched)
     base_dir = Path(__file__).resolve().parent
     db_paths: list[Path] = []
     main_studio_dir = base_dir / "mainstudioinputfile"
@@ -959,39 +1049,96 @@ def search_pipeline(
     _skip_non_sitemaps = {"voe_uploads.json", "model.json", "current_run_report.json", "voe_report_data.json"}
     selected_sites = [s.strip().lower() for s in (match_sites or []) if s.strip() and s.strip().lower() != "all"]
 
+    target_files: list[Path] = []
     for jf in json_files:
         jlow = jf.name.lower()
         if jlow.startswith("brazzers") or jlow in _skip_non_sitemaps:
             continue
         if selected_sites and not _json_matches_selected_sites(jf.name, selected_sites):
             continue
+        target_files.append(jf)
+
+    bterms = tuple(t.encode("utf-8") for t in dict.fromkeys(prefilter_terms) if t)
+
+    def _score_line(raw_s: str, jf_name: str, local_cands: list[dict]) -> int:
+        s = raw_s.strip().rstrip(",")
+        try:
+            rec = json.loads(s)
+        except json.JSONDecodeError:
+            return 0
+        score, bd = score_metadata(rec, query, title_tokens, slug_tokens, q_date)
+        if score >= min_score:
+            rec_clean = dict(rec)
+            if rec_clean.get("url", "").startswith("https://pornhoarder.tv/"):
+                rec_clean["url"] = rec_clean["url"].replace("https://pornhoarder.tv/", "https://pornhoarder.gd/")
+            local_cands.append(
+                {"score": score, "source_file": jf_name, "breakdown": bd, "record": rec_clean}
+            )
+            return 1
+        return 0
+
+    def _scan_one_file(jf: Path) -> tuple[str, int, int, list[dict]]:
         file_scanned = 0
         file_hits = 0
-        with jf.open("r", encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if "{" not in line:
+        local_cands: list[dict] = []
+        if not bterms:
+            with jf.open("r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if "{" not in line:
+                        continue
+                    file_scanned += 1
+                    file_hits += _score_line(line, jf.name, local_cands)
+            return jf.name, file_scanned, file_hits, local_cands
+
+        # 4 MB chunked C-speed binary bytes.find() skips UTF-8 decode & Python loop overhead on 99.9% of lines
+        with jf.open("rb") as f:
+            tail = b""
+            while True:
+                chunk = f.read(4 * 1024 * 1024)
+                if not chunk:
+                    break
+                buf = tail + chunk
+                nl = buf.rfind(b"\n")
+                if nl >= 0:
+                    part, tail = buf[: nl + 1], buf[nl + 1 :]
+                else:
+                    tail = buf
                     continue
-                file_scanned += 1
-                low = line.lower()
-                if prefilter_terms and not any(term in low for term in prefilter_terms):
-                    continue
-                s = line.strip().rstrip(",")
-                try:
-                    rec = json.loads(s)
-                except json.JSONDecodeError:
-                    continue
-                score, bd = score_metadata(rec, query, title_tokens, slug_tokens, q_date)
-                if score >= min_score:
-                    file_hits += 1
-                    rec_clean = dict(rec)
-                    if rec_clean.get("url", "").startswith("https://pornhoarder.tv/"):
-                        rec_clean["url"] = rec_clean["url"].replace("https://pornhoarder.tv/", "https://pornhoarder.gd/")
-                    raw_candidates.append(
-                        {"score": score, "source_file": jf.name, "breakdown": bd, "record": rec_clean}
-                    )
+                file_scanned += part.count(b'{"')
+                low = part.lower()
+                spans: set[tuple[int, int]] = set()
+                for bt in bterms:
+                    idx = low.find(bt)
+                    while idx != -1:
+                        ls = low.rfind(b"\n", 0, idx) + 1
+                        le = low.find(b"\n", idx)
+                        if le == -1:
+                            le = len(low)
+                        spans.add((ls, le))
+                        idx = low.find(bt, le + 1)
+                for ls, le in sorted(spans):
+                    raw_line = part[ls:le]
+                    if b"{" in raw_line:
+                        file_hits += _score_line(raw_line.decode("utf-8", errors="replace"), jf.name, local_cands)
+            if tail and b"{" in tail:
+                file_scanned += tail.count(b'{"') or 1
+                low_t = tail.lower()
+                if any(bt in low_t for bt in bterms):
+                    file_hits += _score_line(tail.decode("utf-8", errors="replace"), jf.name, local_cands)
+        return jf.name, file_scanned, file_hits, local_cands
+
+    if len(target_files) > 1:
+        scan_workers = min(4, len(target_files), max(2, os.cpu_count() or 2))
+        with ThreadPoolExecutor(max_workers=scan_workers) as pool:
+            scan_results = list(pool.map(_scan_one_file, target_files))
+    else:
+        scan_results = [_scan_one_file(jf) for jf in target_files]
+
+    for fname, file_scanned, file_hits, local_cands in scan_results:
         total_scanned += file_scanned
-        file_stats.append({"file": jf.name, "scanned": file_scanned, "hits": file_hits})
-        print(f"Scanned {jf.name}: {file_scanned:,} records -> {file_hits} hit(s)", flush=True)
+        file_stats.append({"file": fname, "scanned": file_scanned, "hits": file_hits})
+        raw_candidates.extend(local_cands)
+        print(f"Scanned {fname}: {file_scanned:,} records -> {file_hits} hit(s)", flush=True)
 
     # Deduplicate canonical mirrors (prefer higher score, then English/non-lang URL)
     dedup_map: dict[str, dict] = {}
@@ -1116,7 +1263,14 @@ def load_query_from_args(args: argparse.Namespace) -> QueryInput:
             q.video_path = vid_in
         return q
 
-    q = extract_query_from_url(args.url, fetch_page=True) if args.url else QueryInput()
+    has_full_cli_meta = all([
+        (args.title or "").strip(),
+        (args.models or "").strip(),
+        (args.date or "").strip(),
+        (args.duration or "").strip(),
+        (args.image or "").strip(),
+    ])
+    q = extract_query_from_url(args.url, fetch_page=not has_full_cli_meta) if args.url else QueryInput()
     if args.title:
         q.title = args.title
         if not q.subsite:
@@ -1503,21 +1657,35 @@ def _load_server_speed_map(speed_file: Path | None = None) -> dict[str, float]:
     return speeds
 
 
-def _reorder_eligible_by_speed(eligible: list[dict]) -> list[dict]:
-    """Among strong matches (EXACT >= 95 or within 25 pts of top score), prefer fastest download servers first."""
+def _reorder_eligible_by_speed(eligible: list[dict], skip_hosts: set[str] | None = None) -> list[dict]:
+    """Among strong allowed matches (within 30 pts of top allowed score, >= 85), prefer fastest download servers first."""
     if len(eligible) <= 1:
         return eligible
+    blocked = {h.lower().removeprefix("www.") for h in (skip_hosts or set()) if h}
+
+    def _first_allowed_url(m: dict) -> str:
+        rec = m.get("record") or {}
+        for u in [rec.get("url"), rec.get("embed_url"), rec.get("content_url"), *(m.get("mirrors") or [])]:
+            if isinstance(u, str) and u.startswith("http") and not _is_skipped_host(u, blocked):
+                return u
+        return ""
+
+    # Exclude matches whose URLs are all on skipped hosts BEFORE computing top_score
+    allowed = [m for m in eligible if _first_allowed_url(m)] if blocked else list(eligible)
+    if len(allowed) <= 1:
+        return allowed or eligible
+
     speeds = _load_server_speed_map()
-    top_score = float(eligible[0].get("score") or 0.0)
+    top_score = float(allowed[0].get("score") or 0.0)
     strong_floor = max(85.0, top_score - 30.0)
 
     def _speed_of(m: dict) -> float:
-        rec = m.get("record") or {}
-        srv = _normalize_server_host(str(rec.get("url") or rec.get("host") or ""))
+        u = _first_allowed_url(m) or str((m.get("record") or {}).get("url") or "")
+        srv = _normalize_server_host(u)
         return speeds.get(srv, 5.0)
 
-    strong = [m for m in eligible if float(m.get("score") or 0.0) >= strong_floor]
-    rest = [m for m in eligible if float(m.get("score") or 0.0) < strong_floor]
+    strong = [m for m in allowed if float(m.get("score") or 0.0) >= strong_floor]
+    rest = [m for m in allowed if float(m.get("score") or 0.0) < strong_floor]
     strong.sort(key=lambda m: (_speed_of(m), float(m.get("score") or 0.0)), reverse=True)
     return strong + rest
 
@@ -1554,7 +1722,7 @@ def auto_download_best_match(
     upload_voe: bool = True,
 ) -> dict:
     """Download the highest-accuracy match via adult.py, falling back down the shortlist if a host fails."""
-    blocked = {h.lower().lstrip("www.") for h in (skip_hosts if skip_hosts is not None else SKIP_DOWNLOAD_HOSTS) if h}
+    blocked = {h.lower().removeprefix("www.") for h in (skip_hosts if skip_hosts is not None else SKIP_DOWNLOAD_HOSTS) if h}
     eligible = [m for m in matches if m.get("score", 0) >= min_score]
     if not eligible:
         return {
@@ -1572,7 +1740,7 @@ def auto_download_best_match(
             "attempts": [],
         }
 
-    eligible = _reorder_eligible_by_speed(eligible)
+    eligible = _reorder_eligible_by_speed(eligible, skip_hosts=blocked)
     attempts: list[dict] = []
     tried_matches = 0
     for rank, match in enumerate(eligible, start=1):
