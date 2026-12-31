@@ -1433,7 +1433,28 @@ def _record_server_download_speed(
             f"{rank_i} | {srv} | {st['avg']:.2f} MiB/s | best: {st['best']:.2f} MiB/s | last: {st['last']:.2f} MiB/s | downloads: {st['count']}"
         )
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"[+] Download speed [{server}]: {speed_mib_s:.2f} MiB/s -> updated {out_path.name} (rank high->low)", flush=True)
+
+    # Also write/update downloadperstream.txt with ranked summary + everyday per-stream log
+    stream_path = out_path.with_name("downloadperstream.txt")
+    prev_daily: list[str] = []
+    if stream_path.is_file():
+        in_log = False
+        for ln in stream_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if ln.startswith("# === Everyday Stream Log ==="):
+                in_log = True
+                continue
+            if in_log and ln.strip():
+                prev_daily.append(ln)
+    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    size_mib = size_bytes / (1024 * 1024)
+    entry_line = f"{now_utc} | {server} | {speed_mib_s:.2f} MiB/s | {size_mib:.1f} MiB in {elapsed_sec:.1f}s | {fp.name} | {cand_url}"
+    prev_daily.append(entry_line)
+    # Keep last 1000 stream entries so the file stays compact
+    prev_daily = prev_daily[-1000:]
+    stream_lines = lines + ["", "# === Everyday Stream Log ==="] + prev_daily
+    stream_path.write_text("\n".join(stream_lines) + "\n", encoding="utf-8")
+
+    print(f"[+] Download speed [{server}]: {speed_mib_s:.2f} MiB/s -> updated {out_path.name} & {stream_path.name}", flush=True)
     return speed_mib_s
 
 
