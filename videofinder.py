@@ -1047,7 +1047,7 @@ def search_pipeline(
     if daily_dir.is_dir():
         json_files.extend(sorted(daily_dir.glob("*.json")))
 
-    _skip_non_sitemaps = {"voe_uploads.json", "model.json", "current_run_report.json", "voe_report_data.json"}
+    _skip_non_sitemaps = {"voe_uploads.json", "model.json", "current_run_report.json", "voe_report_data.json", "voedatabase.json"}
     selected_sites = [s.strip().lower() for s in (match_sites or []) if s.strip() and s.strip().lower() != "all"]
 
     target_files: list[Path] = []
