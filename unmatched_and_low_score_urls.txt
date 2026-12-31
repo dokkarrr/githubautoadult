@@ -1,3 +1,4 @@
 # URLs with NO match or LOW match score (automatically skipped on future runs)
 # Format: url | score=<best_score> | <NO_MATCH/LOW_MATCH> | <reason>
 https://www.naughtyamerica.com/scene/nicole-aniston-fucking-in-the-ottoman-with-her-tits-22771 | score=86.26 | LOW_MATCH (HIGH) | Strict match gate rejected: 2/3 core signals without strong title/image confirmation (date=26.0, dur=0.0, title=13.04, image=14.22)
+https://www.naughtyamerica.com/scene/nicole-aniston-fucking-in-the-outdoors-with-her-tits-21369 | score=88.14 | LOW_MATCH (HIGH) | Strict match gate rejected: 2/3 core signals without strong title/image confirmation (date=26.0, dur=0.0, title=17.45, image=16.69)
