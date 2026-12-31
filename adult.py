@@ -2752,6 +2752,7 @@ def append_voe_database_entry(
     runtime: str | int = "",
     file_size: str = "",
     max_resolution: str = "",
+    match_rates: dict | None = None,
     voe_no: int | None = None,
     db_path: str | Path = "voedatabase.json",
 ) -> dict:
@@ -2787,6 +2788,7 @@ def append_voe_database_entry(
         "runtime": str(runtime or "").strip(),
         "file_size": str(file_size or "").strip(),
         "max_resolution": str(max_resolution or "").strip(),
+        "match_rates": match_rates or {},
         "studio_upload_date": studio_upload_date,
         "voe_upload_date": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "studio_thumbnail": studio_thumbnail,
