@@ -1325,8 +1325,8 @@ def _build_aiohttp_chunk_plan(total_size: int, chunk_mb: float, keep_alive: bool
 
 def _select_auto_chunk_mb(cdn_url: str, keep_alive: bool) -> float:
     low = (cdn_url or "").lower()
-    # zload.cc / remote_control.php has NO burst buffer (steady ~0.5 MiB/s from byte 0) -> use 64 MiB chunks to avoid 200+ PHP requests
-    if not keep_alive or "zload.cc" in low or "remote_control.php" in low:
+    # Only zload.cc (watchporn.to) lacks a burst buffer -> keep 3 MiB burst chunks for fpo.xxx & other KVS remote_control.php CDNs!
+    if not keep_alive or "zload.cc" in low:
         return 64.0
     m_la = re.search(r"[?&]la=(\d+)", cdn_url)
     if m_la:
