@@ -1911,7 +1911,6 @@ def auto_download_best_match(
                                 orig_date,
                                 studio=orig_studio,
                                 models=orig_models,
-                                studio_url=(query.url if query and query.url else ""),
                             )
                         )
                     except Exception as ren_exc:
@@ -1919,9 +1918,29 @@ def auto_download_best_match(
 
                 voe_info = {}
                 if upload_voe and not test and final_file:
+                    voe_no = adult.get_next_voe_number()
+                    num_path = Path(final_file).with_name(f"{voe_no}{Path(final_file).suffix or '.mp4'}")
+                    if Path(final_file).is_file() and num_path != Path(final_file):
+                        try:
+                            os.replace(final_file, num_path)
+                            final_file = str(num_path)
+                            print(f"[voe-db] Renamed for VOE title #{voe_no}: {num_path.name}", flush=True)
+                        except OSError:
+                            pass
                     voe_res = adult.upload_to_voe(final_file)
                     if voe_res.get("ok"):
+                        v_link = voe_res.get("embed_url") or voe_res.get("watch_url") or ""
+                        adult.append_voe_database_entry(
+                            voe_link=v_link,
+                            studio_url=(query.url if query else ""),
+                            download_url=cand_url,
+                            studio_title=orig_title,
+                            studio_upload_date=orig_date,
+                            studio_thumbnail=(query.image_path if query else "") or str(rec.get("thumbnail") or ""),
+                            voe_no=voe_no,
+                        )
                         voe_info = {
+                            "voe_no": voe_no,
                             "voe_url": voe_res.get("embed_url"),
                             "voe_watch_url": voe_res.get("watch_url"),
                             "voe_code": voe_res.get("file_code"),
