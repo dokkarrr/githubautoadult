@@ -1272,10 +1272,78 @@ class FpoFastIE(InfoExtractor):
         return {"id": vid, "title": title, "formats": formats}
 
 
+class YouJizzFastIE(InfoExtractor):
+    """Fast YouJizz extractor parsing dataEncodings directly (prefers direct HTTPS MP4 for aiohttp+uvloop, HLS fallback)."""
+
+    IE_NAME = "youjizz_fast"
+    _VALID_URL = r"https?://(?:www\.)?youjizz\.com/videos/(?:embed/|[^/?#]+-)(?P<id>\d+)(?:\.html)?"
+
+    def _real_extract(self, url: str) -> dict:
+        vid = self._match_id(url)
+        st, fu, html = _cffi_or_requests_get(url)
+        if st != 200 or not html:
+            raise yt_dlp.utils.ExtractorError(f"youjizz.com returned HTTP {st}")
+        title = self._og_search_title(html, default=None) or self._html_extract_title(html) or f"youjizz_{vid}"
+        title = re.sub(r"\s*[-|]\s*YouJizz.*$", "", title, flags=re.I).strip() or f"youjizz_{vid}"
+
+        m_enc = re.search(r"dataEncodings\s*=\s*(\[.*?\]);", html, re.S)
+        if not m_enc:
+            raise yt_dlp.utils.ExtractorError(f"No dataEncodings found on youjizz.com/{vid}")
+        try:
+            encs = json.loads(m_enc.group(1))
+        except Exception as exc:
+            raise yt_dlp.utils.ExtractorError(f"Invalid dataEncodings JSON on youjizz.com/{vid}: {exc}")
+
+        formats = []
+        seen = set()
+        hdrs = {"User-Agent": BROWSER_UA, "Referer": "https://www.youjizz.com/"}
+        for enc in encs:
+            if not isinstance(enc, dict):
+                continue
+            raw_u = str(enc.get("filename") or "").strip()
+            if not raw_u:
+                continue
+            if raw_u.startswith("//"):
+                raw_u = "https:" + raw_u
+            elif not raw_u.startswith("http"):
+                continue
+            if raw_u in seen:
+                continue
+            seen.add(raw_u)
+            q_raw = str(enc.get("quality") or enc.get("name") or "")
+            hm = re.search(r"(\d{3,4})", q_raw)
+            height = int(hm.group(1)) if hm else None
+            is_hls = ".m3u8" in raw_u.lower() or "/_hls/" in raw_u.lower()
+            if is_hls:
+                formats.append({
+                    "url": raw_u,
+                    "format_id": f"hls-{height or 'auto'}",
+                    "ext": "mp4",
+                    "height": height,
+                    "preference": 1,
+                    "protocol": "m3u8_native",
+                    "http_headers": hdrs,
+                })
+            else:
+                formats.append({
+                    "url": raw_u,
+                    "format_id": f"mp4-{height or 'sd'}",
+                    "ext": "mp4",
+                    "height": height,
+                    "preference": 10,
+                    "protocol": "https",
+                    "http_headers": hdrs,
+                })
+        if not formats:
+            raise yt_dlp.utils.ExtractorError(f"No playable streams found on youjizz.com/{vid}")
+        return {"id": vid, "title": title, "formats": formats}
+
+
 CUSTOM_EXTRACTORS = [
     # Tube & aggregator sites
     EpornerFastIE,
     FpoFastIE,
+    YouJizzFastIE,
     XozillaFastIE,
     TxxxNetworkIE,
     TrendyFapIE,
@@ -1300,6 +1368,7 @@ CUSTOM_EXTRACTORS = [
 
 SUPPORTED_SUMMARY = [
     ("EpornerFastIE", "eporner.com (native /embed/ -> /xhr/video/ MP4 API)"),
+    ("YouJizzFastIE", "youjizz.com (direct dataEncodings MP4/HLS API)"),
     ("XozillaFastIE", "xozilla.com, xozilla.live (curl_cffi + /embed/ KVS)"),
     ("TxxxNetworkIE", "fullvideosporn.com, sextu.com, txxx.com, hclips.com, upornia.com, hotmovs.com, tubezaur.com, vjav.com, voyeurhit.com, tubecup.com, inporn.com, shemalez.com, manysex.com, pornzog.com"),
     ("PornHoarderIE", "pornhoarder.gd, pornhoarder.tv, pornhoarder.st, pornhoarder.net"),

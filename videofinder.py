@@ -1643,6 +1643,7 @@ _DEFAULT_SERVER_SPEED_HINTS = {
     "pornhd3x.tv": 153.0,
     "xozilla.com": 89.0,
     "fpo.xxx": 83.0,
+    "youjizz.com": 45.0,
     "xmegadrive.com": 43.0,
     "fullvideosporn.com": 21.4,
     "xxvideoss.org": 19.7,

@@ -61,6 +61,7 @@ jobs:
               ("fpo.xxx", "https://www.fpo.xxx/video/1392299/cotton-candi-smothered-in-tits-jay-bangher/", 3.5),
               ("watchporn.to", "https://watchporn.to/video/31275/nicole-aniston-and-peta-jensen-game-night-shenanigans-pornstarslikeitbig/?play=true", 2.0),
               ("xxvideoss.org", "https://xxvideoss.org/phoenix-taylor-first-ever-oral-scene-threesome/", 5.0),
+              ("youjizz.com", "https://www.youjizz.com/videos/fucking-in-the-ottoman-with-her-tits-70237372.html", 15.0),
           ]
 
           sel_raw = os.environ.get("SITES_FILTER", "all").strip().lower()

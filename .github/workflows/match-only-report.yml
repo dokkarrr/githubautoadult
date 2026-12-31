@@ -72,6 +72,7 @@ on:
           - xxvideoss.org
           - pornhoarder
           - pornx.to
+          - youjizz.com
       match_sites:
         description: "Optional comma-separated multiple .json databases (overrides match_site, e.g. pornhd3x.tv,4kporno.xxx,fpo1.json)"
         type: string

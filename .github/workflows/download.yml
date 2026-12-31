@@ -44,6 +44,7 @@ on:
           - xxvideoss.org
           - pornhoarder
           - pornx.to
+          - youjizz.com
       match_sites:
         description: "Optional comma-separated target sites to match with (overrides match_site, e.g. pornhd3x.tv,watchporn.to,fpo.xxx)"
         type: string

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       run_mode:
-        description: "latest_all_sites (all 11 sites, latest videos + 5-field enrichment) OR full_single_site (first-to-last page for ONE selected site)"
+        description: "latest_all_sites (all 12 sites, latest videos + 5-field enrichment) OR full_single_site (first-to-last page for ONE selected site)"
         type: choice
         default: latest_all_sites
         options:
@@ -27,13 +27,14 @@ on:
           - eporner.com
           - pornhd3x.tv
           - watchporn.to
+          - youjizz.com
       sites:
         description: "Optional multiple sites comma-separated (e.g. fpo.xxx,porntrex.com,eporner.com)"
         type: string
         required: false
         default: ""
       site_range:
-        description: "Optional 1-based site range (e.g. 1-3, 4-8, 1,3,5 across the 11 sites)"
+        description: "Optional 1-based site range (e.g. 1-3, 4-8, 1,3,5 across the 12 sites)"
         type: string
         required: false
         default: ""
@@ -100,7 +101,7 @@ jobs:
       - name: Install dependencies (scraper + 3-tier model/face matching)
         run: pip install -q requests curl_cffi numpy opencv-python-headless onnxruntime pillow
 
-      - name: Fetch sitemaps (latest_all_sites = all 11 sites; full_single_site = first-to-last page for 1 site)
+      - name: Fetch sitemaps (latest_all_sites = all 12 sites; full_single_site = first-to-last page for 1 site)
         run: |
           ARGS=()
           MODE="${{ inputs.run_mode || 'latest_all_sites' }}"
@@ -132,7 +133,7 @@ jobs:
               ARGS+=(--no-enrich-pages)
             fi
           else
-            # latest_all_sites: runs across ALL 11 sites for latest videos (defaults to last 3 days if min_date is empty)
+            # latest_all_sites: runs across ALL 12 sites for latest videos (defaults to last 3 days if min_date is empty)
             if [ -z "$MIN_DATE" ]; then
               MIN_DATE=$(python -c "from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) - timedelta(days=3)).strftime('%Y-%m-%d'))")
             fi

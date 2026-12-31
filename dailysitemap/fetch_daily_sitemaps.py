@@ -51,6 +51,7 @@ DAILY_SITEMAP_SOURCES: list[tuple[str, str]] = [
     ("eporner.com", "https://www.eporner.com/sitemap.xml"),
     ("pornhd3x.tv", "https://www9.pornhd3x.tv/sitemap.xml"),
     ("watchporn.to", "https://watchporn.to/sitemap.xml"),
+    ("youjizz.com", "https://www.youjizz.com/newest-clips/1.html"),
 ]
 
 SITEMAP_BLOCK_RE = re.compile(r"<sitemap\b[^>]*>(.*?)</sitemap>", re.S | re.I)
@@ -153,6 +154,7 @@ SITE_VIDEO_PATTERNS: dict[str, re.Pattern] = {
     "eporner.com": re.compile(r"/(?:video-[A-Za-z0-9]+|hd-porn/[A-Za-z0-9]+)/", re.I),
     "pornhd3x.tv": re.compile(r"/movies/[a-z0-9][a-z0-9-]{4,}", re.I),
     "xxvideoss.org": re.compile(r"^/[a-z0-9%]+-[a-z0-9%]+-[a-z0-9%-]+/?$", re.I),
+    "youjizz.com": re.compile(r"/videos/[^/?#]+-\d+\.html$", re.I),
 }
 
 
@@ -881,6 +883,182 @@ def _load_known_models(session: requests.Session, model_sitemaps: list[str]) -> 
     return known
 
 
+
+YJ_CARD_RE = re.compile(r'<div class="video-thumb"[^>]*>.*?<span class="views">', re.S)
+YJ_HREF_RE = re.compile(r'href="(/videos/[^"]+\.html)"')
+YJ_TITLE_RE = re.compile(r'class="agego-content-title[^"]*">([^<]+)</a>')
+YJ_THUMB_RE = re.compile(r'data-original="(//[^"]+)"')
+YJ_DUR_RE = re.compile(r'<span class="time">.*?(\d+:\d+(?::\d+)?)</span>', re.S)
+YJ_TS_RE = re.compile(r"/[0-9a-f]{32}(\d{10})-")
+
+
+def _fetch_youjizz_page(page_num: int) -> tuple[int, list[dict]]:
+    """Fetch a single youjizz.com/newest-clips/<page>.html and parse all 24 video cards."""
+    url = f"https://www.youjizz.com/newest-clips/{page_num}.html"
+    html_txt = ""
+    for attempt in range(4):
+        try:
+            r = requests.get(url, headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"}, timeout=20)
+            if r.status_code == 200 and "video-thumb" in r.text:
+                html_txt = r.text
+                break
+            if r.status_code == 429:
+                time.sleep(5 * (attempt + 1))
+                continue
+            if r.status_code == 404:
+                return page_num, []
+        except Exception:
+            pass
+        try:
+            from curl_cffi import requests as cffi_req
+            cr = cffi_req.get(url, impersonate="chrome", timeout=20)
+            if cr.status_code == 200 and "video-thumb" in cr.text:
+                html_txt = cr.text
+                break
+            if cr.status_code == 404:
+                return page_num, []
+        except Exception:
+            pass
+        time.sleep(1.5 * (attempt + 1))
+
+    if not html_txt:
+        return page_num, []
+
+    cards: list[dict] = []
+    for c_html in YJ_CARD_RE.findall(html_txt):
+        um = YJ_HREF_RE.search(c_html)
+        if not um:
+            continue
+        full_url = "https://www.youjizz.com" + html_lib.unescape(um.group(1).strip())
+        tm = YJ_TITLE_RE.search(c_html)
+        title = html_lib.unescape(tm.group(1).strip()) if tm else _title_from_url(full_url)
+        im = YJ_THUMB_RE.search(c_html)
+        thumb = ("https:" + html_lib.unescape(im.group(1).strip())) if im else ""
+        dm = YJ_DUR_RE.search(c_html)
+        dur_str = _parse_iso_or_clock_duration(dm.group(1)) if dm else ""
+        tsm = YJ_TS_RE.search(thumb)
+        iso = ""
+        if tsm:
+            try:
+                iso = datetime.fromtimestamp(int(tsm.group(1)), timezone.utc).strftime("%Y-%m-%d")
+            except Exception:
+                iso = ""
+        sid_m = re.search(r"-(\d+)\.html$", full_url)
+        cards.append({
+            "no": 0,
+            "title": title,
+            "url": full_url,
+            "scene_id": sid_m.group(1) if sid_m else "",
+            "upload_date": _format_upload_date(iso) if iso else "",
+            "lastmod": iso,
+            "duration": dur_str,
+            "host": "youjizz.com",
+            "subsite": "youjizz.com",
+            "models": [],
+            "thumbnail": thumb,
+        })
+    return page_num, cards
+
+
+def _collect_youjizz(
+    name: str,
+    min_date: str,
+    max_date: str,
+    max_per_site: int,
+    include_terms: list[str],
+    exclude_terms: list[str],
+    english_only: bool,
+    model_index: dict[tuple[str, ...], str] | None = None,
+    npz_path: Path | None = None,
+    npz_face: bool = False,
+    npz_limit: int = 500,
+    npz_min_sim: float | None = None,
+    npz_all: bool = False,
+    max_pages: int = 5000,
+) -> tuple[str, int, int]:
+    """Fast paginated card collector for youjizz.com/newest-clips/<page>.html.
+    Extracts title, thumbnail, duration, AND exact Unix-timestamp upload_date directly from listing cards!
+    """
+    records_by_url = _load_existing(name, min_date, english_only)
+    before = len(records_by_url)
+    page_cap = max_pages
+    if max_per_site > 0:
+        page_cap = min(page_cap, max(5, (max_per_site // 20) + 10))
+    batch_size = 16
+    empty_batches = 0
+
+    for start_pg in range(1, page_cap + 1, batch_size):
+        batch_pages = list(range(start_pg, min(page_cap + 1, start_pg + batch_size)))
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            batch_res = list(pool.map(_fetch_youjizz_page, batch_pages))
+
+        batch_cards = 0
+        batch_newest_iso = ""
+        batch_new_added = 0
+        for _pg, cards in sorted(batch_res, key=lambda x: x[0]):
+            batch_cards += len(cards)
+            for rec in cards:
+                lm = rec.get("lastmod", "")
+                if lm and lm > batch_newest_iso:
+                    batch_newest_iso = lm
+                u = rec["url"]
+                existing_rec = records_by_url.get(u)
+                if existing_rec is not None:
+                    for fk in ("thumbnail", "duration", "upload_date", "lastmod"):
+                        if rec.get(fk) and not existing_rec.get(fk):
+                            existing_rec[fk] = rec[fk]
+                    continue
+                if not _passes_filters(u, rec["title"], lm, min_date, max_date, include_terms, exclude_terms, english_only):
+                    continue
+                records_by_url[u] = rec
+                batch_new_added += 1
+                if max_per_site and (len(records_by_url) - before) >= max_per_site:
+                    break
+            if max_per_site and (len(records_by_url) - before) >= max_per_site:
+                break
+
+        end_pg = batch_pages[-1]
+        if end_pg % 80 < batch_size or end_pg == page_cap or batch_cards == 0:
+            print(
+                f"    {name}: page {end_pg}/{page_cap} | total={len(records_by_url):,} (+{len(records_by_url)-before:,} new, latest_batch_date={batch_newest_iso or '?'})",
+                flush=True,
+            )
+
+        if max_per_site and (len(records_by_url) - before) >= max_per_site:
+            break
+        if batch_cards == 0:
+            empty_batches += 1
+            if empty_batches >= 2:
+                break
+        else:
+            empty_batches = 0
+        # Stop cleanly once an entire batch of newest-clips pages is older than min_date
+        if min_date and batch_newest_iso and batch_newest_iso < min_date:
+            break
+
+    ordered = sorted(records_by_url.values(), key=lambda r: (r.get("lastmod", ""), r.get("url", "")), reverse=True)
+    npz_scope_date = "" if npz_all else min_date
+    db_matched, face_matched = _run_model_fallbacks(
+        ordered,
+        model_index=model_index or {},
+        npz_path=npz_path,
+        npz_face=npz_face,
+        npz_limit=npz_limit,
+        npz_min_sim=npz_min_sim,
+        npz_min_date=npz_scope_date,
+        label=name,
+    )
+    for idx, rec in enumerate(ordered, start=1):
+        rec["no"] = idx
+    written = _write_split_json(name, ordered)
+    added = len(ordered) - before
+    files_note = ", ".join(p.name for p in written) if written else "none"
+    db_note = f", model_db=+{db_matched:,}" if db_matched else ""
+    face_note = f", npz_face=+{face_matched:,}" if face_matched else ""
+    print(f"[OK] {name}: total={len(ordered):,} (+{added:,} new{db_note}{face_note}) -> {files_note}", flush=True)
+    return name, len(ordered), added
+
+
 def _collect_site(
     name: str,
     index_url: str,
@@ -900,6 +1078,22 @@ def _collect_site(
     npz_min_sim: float | None = None,
     npz_all: bool = False,
 ) -> tuple[str, int, int]:
+    if name.lower() == "youjizz.com":
+        return _collect_youjizz(
+            name=name,
+            min_date=min_date,
+            max_date=max_date,
+            max_per_site=max_per_site,
+            include_terms=include_terms,
+            exclude_terms=exclude_terms,
+            english_only=english_only,
+            model_index=model_index,
+            npz_path=npz_path,
+            npz_face=npz_face,
+            npz_limit=npz_limit,
+            npz_min_sim=npz_min_sim,
+            npz_all=npz_all,
+        )
     session = requests.Session()
     records_by_url = _load_existing(name, min_date, english_only)
     before = len(records_by_url)
