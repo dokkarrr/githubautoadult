@@ -1,11 +1,16 @@
 # Download Speed by Server (sorted high to low by average MiB/s)
 # Format: rank | server | avg_speed | best_speed | last_speed | downloads
-1 | pornhd3x.tv | 74.56 MiB/s | best: 84.95 MiB/s | last: 84.95 MiB/s | downloads: 2
-2 | watchporn.to | 1.01 MiB/s | best: 1.22 MiB/s | last: 0.98 MiB/s | downloads: 5
+1 | pornhd3x.tv | 57.30 MiB/s | best: 84.95 MiB/s | last: 28.87 MiB/s | downloads: 5
+2 | watchporn.to | 1.13 MiB/s | best: 1.94 MiB/s | last: 1.94 MiB/s | downloads: 7
 3 | fullvideosporn.com | 0.84 MiB/s | best: 0.93 MiB/s | last: 0.93 MiB/s | downloads: 2
-4 | freepornvideos.xxx | 0.47 MiB/s | best: 0.69 MiB/s | last: 0.69 MiB/s | downloads: 2
-5 | fpo.xxx | 0.33 MiB/s | best: 0.43 MiB/s | last: 0.43 MiB/s | downloads: 2
-6 | 4kporno.xxx | 0.30 MiB/s | best: 0.31 MiB/s | last: 0.31 MiB/s | downloads: 2
+4 | 4kporno.xxx | 0.57 MiB/s | best: 1.10 MiB/s | last: 1.10 MiB/s | downloads: 3
+5 | freepornvideos.xxx | 0.47 MiB/s | best: 0.69 MiB/s | last: 0.69 MiB/s | downloads: 2
+6 | fpo.xxx | 0.38 MiB/s | best: 0.53 MiB/s | last: 0.30 MiB/s | downloads: 4
 
 # === Everyday Stream Log ===
 2026-12-31 10:27 UTC | watchporn.to | 0.96 MiB/s | 692.1 MiB in 723.0s | [Naughty America] Amy Lynne & Enzo East in My Friend's Hot Mom (Dec 8, 2026).mp4 | https://watchporn.to/video/174013/amy-lynne-promised-to-clean-the-stain-off-his-pants-then-left-a-bigger-mess-fucking-her-son-s-friend/
+2026-12-31 11:43 UTC | pornhd3x.tv | 55.29 MiB/s | 1310.7 MiB in 23.7s | Milf Sugar Babes ⧸ Naughtyamerica Nicole.mp4 | https://www9.pornhd3x.tv/movies/milf-sugar-babes-naughtyamerica-nicole-aniston-gets-rent-money-and-a-bit-extra-from-her-sugar-daddy-8-10-2020
+2026-12-31 11:45 UTC | pornhd3x.tv | 53.20 MiB/s | 734.5 MiB in 13.8s | Mrs. Creampie ⧸ Naughtyamerica Nicole Aniston loves a deep,  [9PF2HWSPW7ZDYGWN].mp4 | https://www9.pornhd3x.tv/movies/mrs-creampie-naughtyamerica-nicole-aniston-loves-a-deep-wet-creampie-24-8-2020
+2026-12-31 11:47 UTC | pornhd3x.tv | 28.87 MiB/s | 859.2 MiB in 29.8s | Perfect Fucking Strangers ⧸ Naughtyameri.mp4 | https://www9.pornhd3x.tv/movies/perfect-fucking-strangers-naughtyamerica-nicole-aniston-welcomes-new-neighbor-with-a-hot-sex-session-13-7-2020
+2026-12-31 11:56 UTC | watchporn.to | 1.94 MiB/s | 955.4 MiB in 493.0s | Nicole Aniston and Peta Jensen - Game Ni.mp4 | https://watchporn.to/video/31275/nicole-aniston-and-peta-jensen-game-night-shenanigans-pornstarslikeitbig/
+2026-12-31 12:07 UTC | 4kporno.xxx | 1.10 MiB/s | 609.0 MiB in 556.1s | [Brazzers] - Porn Logic 2! in 4K 🤓 - 4KP.XXX (1) [porn-logic-2-1].mp4 | https://www.4kporno.xxx/videos/93679364/porn-logic-2/
