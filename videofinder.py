@@ -1630,17 +1630,17 @@ def _record_server_download_speed(
 
 # Real GitHub Actions benchmark speeds with aiohttp + uvloop + os.pwrite() engine (MiB/s)
 _DEFAULT_SERVER_SPEED_HINTS = {
-    "freepornvideos.xxx": 326.0,
-    "4kporno.xxx": 326.0,
-    "eporner.com": 172.0,
-    "xozilla.com": 85.0,
-    "pornhd3x.tv": 76.0,
-    "xmegadrive.com": 42.0,
-    "porntrex.com": 17.0,
-    "xxvideoss.org": 12.0,
-    "fullvideosporn.com": 8.2,
-    "fpo.xxx": 5.0,
-    "watchporn.to": 2.5,
+    "freepornvideos.xxx": 257.0,
+    "4kporno.xxx": 257.0,
+    "eporner.com": 173.0,
+    "pornhd3x.tv": 153.0,
+    "xozilla.com": 89.0,
+    "fpo.xxx": 83.0,
+    "xmegadrive.com": 43.0,
+    "fullvideosporn.com": 21.4,
+    "xxvideoss.org": 19.7,
+    "porntrex.com": 18.9,
+    "watchporn.to": 2.2,
 }
 
 
