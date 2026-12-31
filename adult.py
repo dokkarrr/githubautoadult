@@ -2764,7 +2764,7 @@ def append_voe_database_entry(
     }
     entries.append(rec)
     p.write_text(
-        "const VOE_DATABASE = " + json.dumps(entries, indent=2, ensure_ascii=False) + ";\n",
+        json.dumps(entries, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
     print(f"[voe-db] Saved #{next_no} to {p.name}", flush=True)
