@@ -1,0 +1,157 @@
+name: Test All Sites Download Speed (adult.py)
+
+on:
+  workflow_dispatch:
+    inputs:
+      sites:
+        description: "Comma-separated sites to test or 'all'"
+        type: string
+        required: false
+        default: "all"
+      connections:
+        description: "Max parallel connections for aiohttp+uvloop engine (default: 32)"
+        type: string
+        required: false
+        default: "32"
+
+jobs:
+  test-all-sites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install system tools (ffmpeg)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip -q
+          pip install -q -r requirements.txt
+
+      - name: Benchmark adult.py aiohttp+uvloop engine across all sites
+        env:
+          SITES_FILTER: ${{ inputs.sites || 'all' }}
+          MAX_CONNS: ${{ inputs.connections || '32' }}
+        run: |
+          python - <<'PY'
+          import json, os, subprocess, sys, time
+          from pathlib import Path
+          import adult
+
+          SITES = [
+              ("4kporno.xxx", "https://www.4kporno.xxx/videos/93822941/ill-show-you-how-to-be-a-real-man-s27e5/", 100.0),
+              ("freepornvideos.xxx", "https://www.freepornvideos.xxx/videos/93824422/bare-and-dare-round-2/", 100.0),
+              ("pornhd3x.tv", "https://www9.pornhd3x.tv/movies/new-miss-teela-till-d-do-us-part-early-leak-31-12-2026-hradcore-milf-bigtits-roleplay-family-reality-iluvy-lulustream-com-doodstream-co", 50.0),
+              ("eporner.com", "https://www.eporner.com/hd-porn/zMKfSjr1elb/Deeper-Husband-On-The-Phone-With-His-Wife-While-Cheating-With-Nia-Nacci/", 60.0),
+              ("xozilla.com", "https://www.xozilla.com/videos/856317/nasty-babe-watching-dancing-flirtatious/", 30.0),
+              ("xmegadrive.com", "https://www.xmegadrive.com/videos/voyeur-aperitif-cuckold/", 20.0),
+              ("porntrex.com", "https://www.porntrex.com/video/3467318/wanna-know-why-im-the-teachers-favorite", 12.0),
+              ("fullvideosporn.com", "https://fullvideosporn.com/en/video/1093711/tru-kait-la-sirena69-and-tommy-wood-in-perfect-latina-asses-and-best-threesome-of-my-life/", 4.0),
+              ("fpo.xxx", "https://www.fpo.xxx/video/1392299/cotton-candi-smothered-in-tits-jay-bangher/", 3.5),
+              ("watchporn.to", "https://watchporn.to/video/31275/nicole-aniston-and-peta-jensen-game-night-shenanigans-pornstarslikeitbig/?play=true", 2.0),
+              ("xxvideoss.org", "https://xxvideoss.org/phoenix-taylor-first-ever-oral-scene-threesome/", 5.0),
+          ]
+
+          sel_raw = os.environ.get("SITES_FILTER", "all").strip().lower()
+          if sel_raw and sel_raw != "all":
+              wanted = [x.strip() for x in sel_raw.split(",") if x.strip()]
+              SITES = [row for row in SITES if any(w in row[0].lower() for w in wanted)]
+
+          conns = int(os.environ.get("MAX_CONNS", "32") or "32")
+          out_dir = Path("test_downloads")
+          out_dir.mkdir(exist_ok=True)
+
+          def ffprobe_check(p: Path) -> tuple[bool, str]:
+              try:
+                  raw = subprocess.check_output(
+                      ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=width,height", "-of", "json", str(p)],
+                      stderr=subprocess.STDOUT, timeout=25,
+                  )
+                  d = json.loads(raw.decode("utf-8", errors="replace"))
+                  vs = next((s for s in d.get("streams", []) if s.get("width")), {})
+                  dur = float((d.get("format") or {}).get("duration") or 0)
+                  w, h = vs.get("width", 0), vs.get("height", 0)
+                  ok = (w >= 200 and h >= 200 and dur > 10)
+                  return ok, f"{w}x{h} {dur:.0f}s"
+              except Exception as exc:
+                  return False, str(exc)[:40]
+
+          results = []
+          for site, url, expected_mib in SITES:
+              print(f"\n==================== TEST [{site}] (expected >= {expected_mib} MiB/s) ====================", flush=True)
+              t0 = time.perf_counter()
+              res = adult.download_video_result(
+                  url=url,
+                  output_dir=out_dir,
+                  fmt="bestvideo+bestaudio/best",
+                  test=False,
+                  use_warp=False,
+                  warp_fallback=False,
+                  connections=conns,
+              )
+              elapsed = max(time.perf_counter() - t0, 0.01)
+              fn = Path(res["filename"]) if res.get("filename") else None
+              if res.get("ok") and fn and fn.is_file():
+                  sz_mib = fn.stat().st_size / 1048576.0
+                  e2e_spd = sz_mib / elapsed
+                  fp_ok, fp_info = ffprobe_check(fn)
+                  verdict = "PASS" if (e2e_spd >= expected_mib * 0.7 and fp_ok) else ("SLOW" if fp_ok else "BAD_MP4")
+                  print(
+                      f"[SITE_SUMMARY] {site:20s} | {verdict:7s} | {sz_mib:7.2f} MiB in {elapsed:6.2f}s | "
+                      f"e2e={e2e_spd:6.2f} MiB/s ({e2e_spd*8.3886:6.1f} Mbps) | target>={expected_mib:.1f} | mp4={fp_info}",
+                      flush=True,
+                  )
+                  results.append({
+                      "site": site, "ok": True, "verdict": verdict,
+                      "size_mib": round(sz_mib, 2), "elapsed_s": round(elapsed, 2),
+                      "e2e_mib_s": round(e2e_spd, 2), "expected_mib_s": expected_mib,
+                      "ffprobe_ok": fp_ok, "ffprobe_info": fp_info,
+                  })
+                  try:
+                      fn.unlink()
+                  except OSError:
+                      pass
+              else:
+                  err = str(res.get("error") or "unknown")[:120]
+                  print(f"[SITE_SUMMARY] {site:20s} | FAIL    | err={err}", flush=True)
+                  results.append({
+                      "site": site, "ok": False, "verdict": "FAIL",
+                      "size_mib": 0.0, "elapsed_s": round(elapsed, 2),
+                      "e2e_mib_s": 0.0, "expected_mib_s": expected_mib,
+                      "ffprobe_ok": False, "error": err,
+                  })
+
+          print("\n" + "=" * 95)
+          print("ALL-SITES adult.py PRODUCTION SPEED REPORT")
+          print("=" * 95)
+          for r in sorted(results, key=lambda x: x["e2e_mib_s"], reverse=True):
+              print(
+                  f"  {r['site']:20s} | {r['verdict']:7s} | {r['e2e_mib_s']:6.2f} MiB/s "
+                  f"(target>={r['expected_mib_s']:5.1f}) | {r['size_mib']:7.1f} MiB / {r['elapsed_s']:6.2f}s | "
+                  f"{r.get('ffprobe_info') or r.get('error','')}"
+              )
+          print("=" * 95, flush=True)
+          Path("all_sites_speed_report.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+
+          gh_sum = os.getenv("GITHUB_STEP_SUMMARY")
+          if gh_sum:
+              with open(gh_sum, "a", encoding="utf-8") as sf:
+                  sf.write("## All-Sites `adult.py` Production Speed Test\n\n")
+                  sf.write("| Site | Verdict | End-to-End Speed | Target | Size | Elapsed | MP4 Check |\n")
+                  sf.write("|---|---|---:|---:|---:|---:|---|\n")
+                  for r in sorted(results, key=lambda x: x["e2e_mib_s"], reverse=True):
+                      info = r.get("ffprobe_info") if r["ok"] else r.get("error", "")[:60]
+                      sf.write(f"| `{r['site']}` | **{r['verdict']}** | **{r['e2e_mib_s']:.2f} MiB/s** | {r['expected_mib_s']:.1f} | {r['size_mib']:.1f} MiB | {r['elapsed_s']:.2f}s | `{info}` |\n")
+          PY
+          rm -rf test_downloads/
