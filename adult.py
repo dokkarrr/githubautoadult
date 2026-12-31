@@ -579,56 +579,83 @@ class XXVideossIE(InfoExtractor):
 
     def _real_extract(self, url: str) -> dict:
         video_id = self._match_id(url)
-        webpage = self._download_webpage(
-            url,
-            video_id,
-            headers={"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"},
-        )
+        st, final_u, webpage = _cffi_or_requests_get(url)
+        if st != 200 or not webpage:
+            webpage = self._download_webpage(
+                url, video_id, headers={"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"},
+            )
+            final_u = url
         title = self._og_search_title(webpage, default=None) or self._html_extract_title(webpage) or video_id
 
-        iframes = re.findall(r'<iframe[^>]+src=["\']([^"\']+)["\']', webpage, re.I)
+        iframes = list(dict.fromkeys(re.findall(r'<iframe[^>]+src=["\']([^"\']+)["\']', webpage, re.I)))
         formats = []
         for emb in iframes:
             if not emb.startswith("http"):
                 continue
             try:
-                emb_html = self._download_webpage(
-                    emb,
-                    video_id,
-                    note=f"Downloading embed {urlparse(emb).netloc}",
-                    headers={"User-Agent": BROWSER_UA, "Referer": url},
-                )
-            except Exception:
-                continue
+                est, efu, emb_html = _cffi_or_requests_get(emb, headers={"Referer": final_u}, timeout=20)
+                if est != 200 or not emb_html:
+                    continue
+                # Follow VOE / mirror JS redirects (var MIRROR = 'https://...')
+                m_mir = re.search(r"""(?:MIRROR|window\.location\.href)\s*=\s*['"](https?://[^'"]+)['"]""", emb_html)
+                if m_mir and m_mir.group(1) != efu:
+                    est2, efu2, emb_html2 = _cffi_or_requests_get(m_mir.group(1), headers={"Referer": efu}, timeout=20)
+                    if est2 == 200 and emb_html2:
+                        efu, emb_html = efu2, emb_html2
 
-            unpacked = _unpack_all_packer_js(emb_html)
-            search_blob = unpacked + "\n" + emb_html
-            media_urls = re.findall(r"https?://[^\s\"'<>\\]+(?:\.m3u8|\.mp4)[^\s\"'<>\\]*", search_blob, re.I)
-            emb_origin = f"{urlparse(emb).scheme}://{urlparse(emb).netloc}/"
-            for mu in media_urls:
-                if ".m3u8" in mu.lower():
+                emb_origin = f"{urlparse(efu).scheme}://{urlparse(efu).netloc}/"
+
+                # 1. VOE obfuscated JSON blob
+                m_vj = re.search(r'<script[^>]+type=["\']application/json["\'][^>]*>(.*?)</script>', emb_html, re.I | re.S)
+                if m_vj:
                     try:
-                        m3u8_fmts = self._extract_m3u8_formats(
-                            mu,
-                            video_id,
-                            ext="mp4",
-                            m3u8_id="hls",
-                            headers={"User-Agent": BROWSER_UA, "Referer": emb_origin},
-                            fatal=False,
-                        )
-                        for f in m3u8_fmts:
-                            f.setdefault("http_headers", {}).update({"User-Agent": BROWSER_UA, "Referer": emb_origin})
-                        formats.extend(m3u8_fmts)
+                        arr = json.loads(m_vj.group(1).strip())
+                        if isinstance(arr, list) and arr and isinstance(arr[0], str):
+                            vd = VoeIE._decode_voe_blob(arr[0])
+                            if isinstance(vd.get("direct_access_url"), str) and vd["direct_access_url"].startswith("http"):
+                                formats.append({"url": vd["direct_access_url"], "format_id": "voe-mp4", "ext": "mp4", "http_headers": {"User-Agent": BROWSER_UA, "Referer": emb_origin}})
+                            if isinstance(vd.get("source"), str) and vd["source"].startswith("http"):
+                                formats.append({"url": vd["source"], "format_id": "voe-hls", "ext": "mp4", "protocol": "m3u8_native", "http_headers": {"User-Agent": BROWSER_UA, "Referer": emb_origin}})
                     except Exception:
                         pass
-                elif ".mp4" in mu.lower():
-                    formats.append(
-                        {
-                            "url": mu,
-                            "ext": "mp4",
-                            "http_headers": {"User-Agent": BROWSER_UA, "Referer": emb_origin},
-                        }
-                    )
+
+                # 2. DoodStream / my3cloud /pass_md5/ resolver
+                if not formats:
+                    m_dood = re.search(r"""['"](/pass_md5/[^'"]+)['"]""", emb_html)
+                    if m_dood:
+                        m_tok = re.search(r"""\?token=([A-Za-z0-9_-]+)""", emb_html)
+                        pass_url = urljoin(emb_origin, m_dood.group(1))
+                        pst, _, ptxt = _cffi_or_requests_get(pass_url, headers={"Referer": efu}, timeout=20)
+                        if pst == 200 and ptxt.strip().startswith("http"):
+                            rnd = "".join(random.choices(string.ascii_letters + string.digits, k=10))
+                            tok = m_tok.group(1) if m_tok else m_dood.group(1).rstrip("/").split("/")[-1]
+                            final_mp4 = f"{ptxt.strip()}{rnd}?token={tok}&expiry={int(time.time() * 1000)}"
+                            formats.append({"url": final_mp4, "format_id": "dood-mp4", "ext": "mp4", "http_headers": {"User-Agent": BROWSER_UA, "Referer": emb_origin}})
+
+                # 3. Packed JS / direct .m3u8 or .mp4
+                if not formats:
+                    unpacked = _unpack_all_packer_js(emb_html)
+                    search_blob = unpacked + "\n" + emb_html
+                    media_urls = re.findall(r"https?://[^\s\"'<>\\]+(?:\.m3u8|\.mp4)[^\s\"'<>\\]*", search_blob, re.I)
+                    for mu in media_urls:
+                        if "/preview" in mu.lower():
+                            continue
+                        if ".m3u8" in mu.lower():
+                            formats.append({"url": mu, "format_id": "hls", "ext": "mp4", "protocol": "m3u8_native", "http_headers": {"User-Agent": BROWSER_UA, "Referer": emb_origin}})
+                        elif ".mp4" in mu.lower():
+                            formats.append({"url": mu, "format_id": "mp4", "ext": "mp4", "http_headers": {"User-Agent": BROWSER_UA, "Referer": emb_origin}})
+
+                # 4. Delegate to registered yt-dlp / custom embed extractors (StreamtapeIE, VoeIE, DoodIE, MixDropIE, etc.)
+                if not formats:
+                    try:
+                        sub_info = self._downloader.extract_info(efu, download=False)
+                        if sub_info and (sub_info.get("formats") or sub_info.get("url")):
+                            sub_info["title"] = title
+                            return sub_info
+                    except Exception:
+                        pass
+            except Exception:
+                continue
             if formats:
                 break
 
@@ -981,7 +1008,7 @@ def _to_base36(n: int) -> str:
 def _cffi_or_requests_get(url: str, headers: dict[str, str] | None = None, timeout: int = 25) -> tuple[int, str, str]:
     hdrs = {
         "User-Agent": BROWSER_UA,
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.9",
         **(headers or {}),
     }
@@ -992,12 +1019,22 @@ def _cffi_or_requests_get(url: str, headers: dict[str, str] | None = None, timeo
         st, fu, tx = r.status_code, r.url, r.text
     except Exception:
         st, fu, tx = 0, url, ""
+    # Retry with curl_cffi Chrome TLS impersonation (omit manual User-Agent so TLS & UA fingerprint match)
     try:
         from curl_cffi import requests as cffi_req
-        cr = cffi_req.get(url, headers=hdrs, impersonate="chrome", timeout=timeout)
-        return cr.status_code, str(cr.url), cr.text
+        cffi_hdrs = {k: v for k, v in (headers or {}).items() if k.lower() != "user-agent"}
+        cffi_hdrs.setdefault("Accept-Language", "en-US,en;q=0.9")
+        for imp in ("chrome", "chrome124", "safari15_5"):
+            try:
+                cr = cffi_req.get(url, headers=cffi_hdrs, impersonate=imp, timeout=timeout, allow_redirects=True)
+                if cr.status_code == 200 and len(cr.text) > 400:
+                    return cr.status_code, str(cr.url), cr.text
+                st, fu, tx = cr.status_code, str(cr.url), cr.text
+            except Exception:
+                continue
     except Exception:
-        return st, fu, tx
+        pass
+    return st, fu, tx
 
 
 class EpornerFastIE(InfoExtractor):
@@ -1060,23 +1097,31 @@ class EpornerFastIE(InfoExtractor):
 
 
 class XozillaFastIE(InfoExtractor):
-    """Reliable Xozilla extractor using curl_cffi Chrome TLS + /embed/<id> fallback."""
+    """Reliable Xozilla extractor using curl_cffi Chrome TLS + /embed/<id> + xozilla.live fallback."""
 
     IE_NAME = "xozilla_fast"
     _VALID_URL = r"https?://(?:www\.)?xozilla\.(?:com|live)/(?:videos?|embed)/(?P<id>\d+)"
 
     def _real_extract(self, url: str) -> dict:
         vid = self._match_id(url)
+        alt_live = re.sub(r"xozilla\.com", "xozilla.live", url, flags=re.I)
         html = ""
         used_url = url
-        for cand in (url, f"https://www.xozilla.com/embed/{vid}", f"https://www.xozilla.live/embed/{vid}"):
+        last_st = 0
+        for cand in dict.fromkeys([
+            url,
+            f"https://www.xozilla.com/embed/{vid}",
+            alt_live,
+            f"https://www.xozilla.live/embed/{vid}",
+        ]):
             st, fu, txt = _cffi_or_requests_get(cand, headers={"Referer": "https://www.xozilla.com/"})
-            if st == 200 and ("video_url" in txt or "/get_file/" in txt):
+            last_st = st
+            if st == 200 and ("video_url" in txt or "/get_file/" in txt or "<source" in txt.lower()):
                 html = txt
                 used_url = fu
                 break
         if not html:
-            raise yt_dlp.utils.ExtractorError(f"Could not fetch Xozilla page/embed for {vid}")
+            raise yt_dlp.utils.ExtractorError(f"Could not fetch Xozilla page/embed for {vid} (last HTTP {last_st})")
 
         title = self._html_extract_title(html) or f"xozilla_{vid}"
         title = re.sub(r"\s*[-|]\s*Xozilla.*$", "", title, flags=re.I).strip() or f"xozilla_{vid}"
@@ -1107,9 +1152,52 @@ class XozillaFastIE(InfoExtractor):
         return {"id": vid, "title": title, "formats": formats}
 
 
+class FpoFastIE(InfoExtractor):
+    """Selects true highest <source label="720p/1080p/2160p"> on fpo.xxx instead of generic 480p."""
+
+    IE_NAME = "fpo_fast"
+    _VALID_URL = r"https?://(?:www\.)?fpo\.xxx/videos?/(?P<id>\d+)"
+
+    def _real_extract(self, url: str) -> dict:
+        vid = self._match_id(url)
+        st, fu, html = _cffi_or_requests_get(url)
+        if st != 200 or not html:
+            raise yt_dlp.utils.ExtractorError(f"fpo.xxx returned HTTP {st}")
+        title = self._og_search_title(html, default=None) or self._html_extract_title(html) or f"fpo_{vid}"
+        title = re.sub(r"\s*[-|]\s*FPO.*$", "", title, flags=re.I).strip() or f"fpo_{vid}"
+        lc_m = re.search(r"license_code\s*:\s*['\"]([^'\"]+)['\"]", html)
+        lc = lc_m.group(1) if lc_m else ""
+        formats = []
+        seen = set()
+
+        def _add(raw_u: str, lbl: str):
+            u = _kvs_decode_url(html_lib.unescape(raw_u.strip()), lc)
+            if not u.startswith("http") or u in seen or "/preview" in u.lower():
+                return
+            seen.add(u)
+            low = f"{lbl} {u}".lower()
+            hm = re.search(r"(2160|1440|1080|720|480|360)p?", low)
+            height = int(hm.group(1)) if hm else (720 if ("hq" in low or "hd" in low) else 480)
+            formats.append({"url": u, "format_id": lbl or f"{height}p", "ext": "mp4", "height": height, "http_headers": {"User-Agent": BROWSER_UA, "Referer": fu}})
+
+        for tag in re.findall(r"<source\b[^>]+>", html, re.I):
+            sm = re.search(r"""src\s*=\s*['"]([^'"]+)['"]""", tag, re.I)
+            if sm:
+                lm = re.search(r"""(?:label|title|data-res)\s*=\s*['"]([^'"]+)['"]""", tag, re.I)
+                _add(sm.group(1), lm.group(1) if lm else "")
+        raw_pairs = re.findall(r"(video_(?:alt_)?url\d*)\s*:\s*['\"]([^'\"]+)['\"]", html)
+        labels = dict(re.findall(r"(video_(?:alt_)?url\d*)_text\s*:\s*['\"]([^'\"]+)['\"]", html))
+        for k, ru in raw_pairs:
+            _add(ru, labels.get(k, k))
+        if not formats:
+            raise yt_dlp.utils.ExtractorError(f"No streams found on fpo.xxx/{vid}")
+        return {"id": vid, "title": title, "formats": formats}
+
+
 CUSTOM_EXTRACTORS = [
     # Tube & aggregator sites
     EpornerFastIE,
+    FpoFastIE,
     XozillaFastIE,
     TxxxNetworkIE,
     TrendyFapIE,
@@ -1397,40 +1485,16 @@ def _aiohttp_range_download(
                 print(f"[aiohttp-pwrite] Already downloaded: {dest_path}", flush=True)
                 return True
 
-            # 2. Fast zero-throttle concurrency auto-tuner (512 KiB slices, locks strictly below 429/503 cap)
-            levels = sorted({n for n in (2, 4, 5, 6, 8, 12, 16, 24, 32, 48, 64) if n <= cap} | {cap})
-            probe_slice = min(512 * 1024, max(65536, total_size // max(cap, 2)))
-            best_n = 1
-            best_spd = 0.0
-            for n in levels:
-                async def _probe_one(idx: int) -> tuple[int, int]:
-                    s = (idx * probe_slice) % max(probe_slice, total_size - probe_slice)
-                    e = min(total_size - 1, s + probe_slice - 1)
-                    try:
-                        async with sess.get(final_url, headers={"Range": f"bytes={s}-{e}"}, proxy=proxy) as pr:
-                            body = await pr.read()
-                            return pr.status, len(body) if pr.status in (200, 206) else 0
-                    except Exception:
-                        return 0, 0
-
-                pt0 = time.perf_counter()
-                outs = await asyncio.gather(*(_probe_one(i) for i in range(n)))
-                pdt = max(time.perf_counter() - pt0, 1e-6)
-                ok_c = sum(1 for code, _ in outs if code in (200, 206))
-                th_c = sum(1 for code, _ in outs if code in (429, 503))
-                spd = (sum(b for _, b in outs) / 1048576.0) / pdt
-                if th_c == 0 and ok_c == n:
-                    if spd >= best_spd * 0.85 or n <= 6 or keep_alive:
-                        best_n = n
-                        best_spd = max(best_spd, spd)
-                else:
-                    if best_n == 1 and ok_c > 1:
-                        best_n = max(1, ok_c - 1)
-                    await asyncio.sleep(1.5)
-                    break
-                await asyncio.sleep(0.15)
-
-            conns = max(1, min(best_n, cap))
+            # 2. Zero-overhead smart initial concurrency (saves 8-12s per video vs sequential probing!)
+            #    Known strict-cap zload.cc starts cleanly at 5 workers; keep-alive CDNs launch at full cap (32)
+            #    and rely on real-time multiplicative AIMD (32->16->8->4) if any 429/503 occurs!
+            final_low = final_url.lower()
+            if "zload.cc" in final_low:
+                conns = max(1, min(5, cap))
+            elif not keep_alive:
+                conns = max(1, min(8, cap))
+            else:
+                conns = cap
             chunk_mb = _select_auto_chunk_mb(final_url, keep_alive)
             chunks = _build_aiohttp_chunk_plan(total_size, chunk_mb=chunk_mb, keep_alive=keep_alive)
             cdn_host = urlparse(final_url).netloc
