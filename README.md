@@ -1,5 +1,5 @@
 # githubautoadult
-
+https://dokkarrr.github.io/githubautoadult/match-report.html
 GitHub Actions–ready adult video finder & multi-site downloader (`adult.py` + `videofinder.py` + `resolve_embed.py`).
 
 ## Features
