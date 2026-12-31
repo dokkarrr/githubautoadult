@@ -1930,6 +1930,16 @@ def auto_download_best_match(
                     voe_res = adult.upload_to_voe(final_file)
                     if voe_res.get("ok"):
                         v_link = voe_res.get("embed_url") or voe_res.get("watch_url") or ""
+                        fp_obj = Path(final_file)
+                        fsize_str = f"{fp_obj.stat().st_size / 1048576:.2f} MiB" if fp_obj.is_file() else ""
+                        res_str = adult.probe_video_resolution(fp_obj)
+                        dur_s = (query.duration_sec if query else 0) or parse_duration_seconds(str(rec.get("duration") or "")) or 0
+                        if dur_s:
+                            mm, ss = divmod(int(dur_s), 60)
+                            hh, mm = divmod(mm, 60)
+                            rt_str = f"{hh}:{mm:02d}:{ss:02d}" if hh else f"{mm}:{ss:02d}"
+                        else:
+                            rt_str = str(rec.get("duration") or "")
                         adult.append_voe_database_entry(
                             voe_link=v_link,
                             studio_url=(query.url if query else ""),
@@ -1937,6 +1947,11 @@ def auto_download_best_match(
                             studio_title=orig_title,
                             studio_upload_date=orig_date,
                             studio_thumbnail=(query.image_path if query else "") or str(rec.get("thumbnail") or ""),
+                            models=orig_models,
+                            studio_subsite=(query.subsite if query and query.subsite else "") or orig_studio,
+                            runtime=rt_str,
+                            file_size=fsize_str,
+                            max_resolution=res_str,
                             voe_no=voe_no,
                         )
                         voe_info = {
