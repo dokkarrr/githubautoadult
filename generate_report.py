@@ -375,9 +375,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           <div class="sub">Upload Date &bull; Models &bull; Duration &bull; Title &bull; Thumbnail &mdash; Best Matched .json Site &amp; VOE Status</div>
         </div>
       </div>
-      <div class="pill-live">
-        <span class="dot"></span>
-        <span>__RUN_META__ &bull; __UPDATED_AT__</span>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+        <a href="match-report.html" style="display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:999px;background:rgba(6,182,212,0.16);border:1px solid rgba(6,182,212,0.45);color:#67e8f9;font-size:0.8rem;font-weight:700;text-decoration:none">Match-Only Audit &rarr;</a>
+        <div class="pill-live">
+          <span class="dot"></span>
+          <span>__RUN_META__ &bull; __UPDATED_AT__</span>
+        </div>
       </div>
     </header>
 
