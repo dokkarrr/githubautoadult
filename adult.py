@@ -2706,21 +2706,38 @@ def main() -> int:
 
 
 
-def get_next_voe_number(db_path: str | Path = "voedatabase.js") -> int:
+def get_next_voe_number(db_path: str | Path = "voedatabase.json") -> int:
     p = Path(db_path)
     if not p.is_file():
         return 1
     try:
-        raw = p.read_text(encoding="utf-8", errors="replace")
-        m = re.search(r"(\[.*\])", raw, re.S)
-        if not m:
-            return 1
-        data = json.loads(m.group(1))
+        data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
         if isinstance(data, list) and data:
             return max(int(item.get("no", 0) or 0) for item in data if isinstance(item, dict)) + 1
     except Exception:
         pass
     return 1
+
+
+def probe_video_resolution(file_path: str | Path) -> str:
+    """Return max video resolution like '1920x1080' via ffprobe, or '' if unavailable."""
+    try:
+        if not file_path or not Path(file_path).is_file() or not shutil.which("ffprobe"):
+            return ""
+        raw = subprocess.check_output(
+            [
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=width,height", "-of", "json", str(file_path),
+            ],
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+        )
+        streams = json.loads(raw.decode("utf-8", errors="replace")).get("streams") or []
+        if streams and streams[0].get("width") and streams[0].get("height"):
+            return f"{streams[0]['width']}x{streams[0]['height']}"
+    except Exception:
+        pass
+    return ""
 
 
 def append_voe_database_entry(
@@ -2730,27 +2747,34 @@ def append_voe_database_entry(
     studio_title: str = "",
     studio_upload_date: str = "",
     studio_thumbnail: str = "",
+    models: list[str] | str = "",
+    studio_subsite: str = "",
+    runtime: str | int = "",
+    file_size: str = "",
+    max_resolution: str = "",
     voe_no: int | None = None,
-    db_path: str | Path = "voedatabase.js",
+    db_path: str | Path = "voedatabase.json",
 ) -> dict:
-    """Append a numbered record (1, 2, 3...) to voedatabase.js in the repo."""
+    """Append a numbered record (1, 2, 3...) to voedatabase.json in the repo."""
     from datetime import datetime, timezone
     p = Path(db_path)
     entries: list[dict] = []
     if p.is_file():
         try:
-            raw = p.read_text(encoding="utf-8", errors="replace")
-            m = re.search(r"(\[.*\])", raw, re.S)
-            if m:
-                loaded = json.loads(m.group(1))
-                if isinstance(loaded, list):
-                    entries = loaded
+            loaded = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(loaded, list):
+                entries = loaded
         except Exception:
             entries = []
 
     next_no = voe_no if (voe_no and voe_no > 0) else (
         max((int(x.get("no", 0) or 0) for x in entries if isinstance(x, dict)), default=0) + 1
     )
+    if isinstance(models, list):
+        models_val = [str(m).strip() for m in models if str(m).strip()]
+    else:
+        models_val = [m.strip() for m in str(models or "").split(",") if m.strip()]
+
     rec = {
         "no": next_no,
         "voe_title": str(next_no),
@@ -2758,15 +2782,17 @@ def append_voe_database_entry(
         "studio_url": studio_url,
         "download_url": download_url,
         "studio_title": studio_title,
+        "models": models_val,
+        "studio_subsite": str(studio_subsite or "").strip(),
+        "runtime": str(runtime or "").strip(),
+        "file_size": str(file_size or "").strip(),
+        "max_resolution": str(max_resolution or "").strip(),
         "studio_upload_date": studio_upload_date,
         "voe_upload_date": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "studio_thumbnail": studio_thumbnail,
     }
     entries.append(rec)
-    p.write_text(
-        json.dumps(entries, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    p.write_text(json.dumps(entries, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"[voe-db] Saved #{next_no} to {p.name}", flush=True)
     return rec
 
