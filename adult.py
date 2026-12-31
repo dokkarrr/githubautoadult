@@ -1570,6 +1570,9 @@ def _select_auto_chunk_mb(cdn_url: str, keep_alive: bool) -> float:
     # pcdn.cdntrex.com (porntrex.com): 1.5 MiB chunks reduce tail stragglers on 100-200 MiB files
     if "cdntrex.com" in low:
         return 1.5
+    # cdne-mobile.youjizz.com bursts ~1 MiB per Range request before throttling to ?rate= (~854 KiB/s)
+    if "youjizz.com" in low:
+        return 1.0
     m_la = re.search(r"[?&]la=(\d+)", cdn_url)
     if m_la:
         return round(max(0.75, min(3.0, (int(m_la.group(1)) - 128) / 1024.0)), 2)
@@ -1614,21 +1617,45 @@ def _aiohttp_range_download(
         timeout = aiohttp.ClientTimeout(total=None, connect=15, sock_read=40)
 
         async with aiohttp.ClientSession(connector=connector, timeout=timeout, headers=req_headers) as sess:
-            # 1. Single 1-byte Range probe to resolve final CDN URL, Content-Length, Accept-Ranges & keep-alive
+            # 1. Range probe to resolve final CDN URL, Content-Length, Accept-Ranges & keep-alive
+            #    Retries once on cold-cache HTTP 200 (e.g. Varnish/EdgeCast CDNs like youjizz.com return 200
+            #    on the very first uncached Range request and 206 immediately once warmed).
+            total_size = 0
+            final_url = media_url
+            keep_alive = True
+            server_hdr = "unknown"
             try:
-                async with sess.get(media_url, headers={"Range": "bytes=0-0"}, proxy=proxy, allow_redirects=True) as probe:
-                    if probe.status != 206:
+                for p_att in range(2):
+                    async with sess.get(
+                        final_url,
+                        headers={"Range": "bytes=0-1023" if p_att else "bytes=0-0"},
+                        proxy=proxy,
+                        allow_redirects=True,
+                    ) as probe:
+                        final_url = str(probe.url)
+                        keep_alive = probe.headers.get("Connection", "").lower() != "close"
+                        server_hdr = probe.headers.get("Server", "unknown")
+                        if probe.status == 206:
+                            cr = probe.headers.get("Content-Range", "")
+                            m_sz = re.search(r"/(\d+)$", cr)
+                            if not m_sz:
+                                return False
+                            total_size = int(m_sz.group(1))
+                            await probe.read()
+                            break
+                        if probe.status == 200 and probe.headers.get("Accept-Ranges", "").lower() == "bytes":
+                            cl = probe.headers.get("Content-Length", "")
+                            if cl.isdigit() and int(cl) >= 1024 * 1024:
+                                total_size = int(cl)
+                                probe.close()
+                                if p_att == 0:
+                                    await asyncio.sleep(0.25)
+                                    continue
+                                break
                         return False
-                    cr = probe.headers.get("Content-Range", "")
-                    m_sz = re.search(r"/(\d+)$", cr)
-                    if not m_sz:
-                        return False
-                    total_size = int(m_sz.group(1))
-                    final_url = str(probe.url)
-                    keep_alive = probe.headers.get("Connection", "").lower() != "close"
-                    server_hdr = probe.headers.get("Server", "unknown")
-                    await probe.read()
             except Exception:
+                return False
+            if total_size < 1024 * 1024:
                 return False
 
             if total_size < 1024 * 1024:
@@ -1725,6 +1752,16 @@ def _aiohttp_range_download(
                                 ra = r.headers.get("Retry-After")
                                 wait_s = float(ra) if ra and ra.isdigit() else min(10.0, 1.0 * (att + 1) + random.uniform(0.2, 0.7))
                                 await asyncio.sleep(wait_s)
+                                work_q.put_nowait((cur, e, att + 1))
+                                continue
+
+                            # Guard against cold-cache HTTP 200 at non-zero offset (would write byte 0 at cur!)
+                            if r.status == 200 and cur > 0:
+                                r.close()
+                                if att >= 8:
+                                    abort_err.append(f"Chunk {s}-{e} returned HTTP 200 for non-zero Range")
+                                    return
+                                await asyncio.sleep(0.4 * (att + 1))
                                 work_q.put_nowait((cur, e, att + 1))
                                 continue
 
