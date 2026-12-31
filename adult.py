@@ -2794,8 +2794,21 @@ def append_voe_database_entry(
         "voe_upload_date": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
     }
     entries.append(rec)
-    lines = [json.dumps(item, ensure_ascii=False) for item in entries]
-    p.write_text("[\n" + ",\n".join(lines) + "\n]\n", encoding="utf-8")
+    def _fmt_entry(it: dict) -> str:
+        j = lambda v: json.dumps(v, ensure_ascii=False)
+        return (
+            f"{{\n"
+            f'  "slno": {j(it.get("slno"))}, "voe_title": {j(it.get("voe_title"))}, "voe_link": {j(it.get("voe_link"))},\n'
+            f'  "studio_url": {j(it.get("studio_url"))},\n'
+            f'  "studio_thumbnail": {j(it.get("studio_thumbnail"))}, "download_url": {j(it.get("download_url"))},\n'
+            f'  "studio_title": {j(it.get("studio_title"))},\n'
+            f'  "models": {j(it.get("models"))}, "studio_subsite": {j(it.get("studio_subsite"))},\n'
+            f'  "runtime": {j(it.get("runtime"))}, "file_size": {j(it.get("file_size"))}, "max_resolution": {j(it.get("max_resolution"))},\n'
+            f'  "match_rates": {j(it.get("match_rates"))},\n'
+            f'  "studio_upload_date": {j(it.get("studio_upload_date"))}, "voe_upload_date": {j(it.get("voe_upload_date"))}\n'
+            f"}}"
+        )
+    p.write_text("[\n" + ",\n".join(_fmt_entry(item) for item in entries) + "\n]\n", encoding="utf-8")
     print(f"[voe-db] Saved #{next_no} to {p.name}", flush=True)
     return rec
 
