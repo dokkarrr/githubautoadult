@@ -141,7 +141,7 @@ def _build_query_from_studio_item(item: dict, studio: str) -> tuple[vf.QueryInpu
 
 
 def collect_audit_queries(
-    studio_single: str = "naughtyamerica",
+    studio_single: str = "queue",
     studios_multi: str = "",
     custom_urls: str = "",
     filter_models: str = "",
@@ -156,6 +156,19 @@ def collect_audit_queries(
     out: list[tuple[vf.QueryInput, dict]] = []
     seen_urls: set[str] = set()
 
+    # Optional metadata index from mainstudioinputfile/adultupdater_output.json for queue/custom URLs
+    updater_by_url: dict[str, dict] = {}
+    upd_path = root / "mainstudioinputfile" / "adultupdater_output.json"
+    if upd_path.is_file():
+        try:
+            raw_upd = json.loads(upd_path.read_text(encoding="utf-8", errors="replace"))
+            upd_list = raw_upd if isinstance(raw_upd, list) else (raw_upd.get("scenes") or raw_upd.get("items") or [])
+            for it in upd_list:
+                if isinstance(it, dict) and it.get("url"):
+                    updater_by_url[str(it["url"]).strip().rstrip("/").lower()] = it
+        except Exception:
+            pass
+
     def _add_url_from_db(url: str, fallback_studio: str = "") -> None:
         u = (url or "").strip()
         if not u.startswith(("http://", "https://")):
@@ -165,18 +178,29 @@ def collect_audit_queries(
             return
         if skip_uploaded and sc.url_in_set(u, done_urls):
             return
+        upd_item = updater_by_url.get(uk)
+        if upd_item:
+            q, meta = _build_query_from_studio_item(upd_item, fallback_studio or str(upd_item.get("studio") or ""))
+        else:
+            q = vf.extract_query_from_url(u, fetch_page=False)
+            if not q.models and not q.upload_date and not q.duration_sec:
+                try:
+                    q = vf.extract_query_from_url(u, fetch_page=True)
+                except Exception:
+                    pass
+            st = fallback_studio or q.studio or _host_of(u)
+            meta = {
+                "url": u,
+                "studio": st,
+                "title": q.title or q.slug_title or u,
+                "models": list(q.models or []),
+                "date": q.upload_date or "",
+                "duration": _fmt_dur(q.duration_sec),
+                "image": q.image_path or "",
+            }
+        if model_matchers and not sc.item_matches_models(meta, model_matchers):
+            return
         seen_urls.add(uk)
-        q = vf.extract_query_from_url(u, fetch_page=False)
-        st = fallback_studio or q.studio or _host_of(u)
-        meta = {
-            "url": u,
-            "studio": st,
-            "title": q.title or q.slug_title or u,
-            "models": list(q.models or []),
-            "date": q.upload_date or "",
-            "duration": _fmt_dur(q.duration_sec),
-            "image": q.image_path or "",
-        }
         out.append((q, meta))
 
     # Mode 1: Custom selected URLs pasted by user
@@ -189,15 +213,18 @@ def collect_audit_queries(
                     break
         return out, f"Selected URLs ({len(out)})"
 
-    # Mode 2: Input queue file (mainstudioinputfile/input_studio_urls_queue.txt)
-    if not (studios_multi or "").strip() and (studio_single or "").strip().lower() == "queue":
+    # Mode 2 (Default): Input queue file (mainstudioinputfile/input_studio_urls_queue.txt)
+    if not (studios_multi or "").strip() and (studio_single or "").strip().lower() in ("queue", "input_studio_urls_queue.txt", ""):
         q_path = root / sc.INPUT_QUEUE_FILE
         urls = vf.read_studio_url_file(q_path) if q_path.is_file() else []
         for u in urls:
             _add_url_from_db(u)
             if len(out) >= cap:
                 break
-        return out, f"Input Queue ({len(out)} URLs)"
+        label = f"input_studio_urls_queue.txt ({len(out)} URLs)"
+        if filter_models.strip():
+            label += f" | Models: {filter_models.strip()}"
+        return out, label
 
     # Mode 3: Single / Multiple / All 28 studios from dokkarrr/adultinfo
     selected_studios = sc.resolve_selected_studios(studio_single, studios_multi)
@@ -1225,7 +1252,7 @@ def write_match_report(
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Pure Match-Only Audit & GitHub Pages Report Generator (No Download/Upload)")
-    ap.add_argument("--studio", default="naughtyamerica", help="Single studio, 'all', or 'queue'")
+    ap.add_argument("--studio", default="queue", help="Input source: 'queue' (input_studio_urls_queue.txt, default), single studio, or 'all'")
     ap.add_argument("--studios", default="", help="Optional comma-separated multiple studios (overrides --studio)")
     ap.add_argument("--urls", default="", help="Optional selected studio URLs (comma/space separated)")
     ap.add_argument("--models", default="", help="Optional comma-separated model filter")
