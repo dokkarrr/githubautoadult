@@ -50,6 +50,8 @@ DEFAULT_CHECKPOINT_FILES: list[str] = [
     SERVER_SPEED_RANKING_FILE,
     DAILY_STREAM_SPEED_LOG_FILE,
     "current_run_report.json",
+    "voe_report_data.json",
+    "video_finder_results.html",
     "report.html",
     "docs/index.html",
     "docs/report.html",
@@ -252,7 +254,7 @@ def git_checkpoint(
         if cm.returncode != 0:
             return False
         # Prefer our fresh local commit during rebase (-X theirs) so API-synced files never cause rebase conflicts
-        rb = subprocess.run(["git", "pull", "--rebase", "-X", "theirs", "origin", "main"], check=False)
+        rb = subprocess.run(["git", "pull", "--rebase", "--autostash", "-X", "theirs", "origin", "main"], check=False)
         if rb.returncode != 0:
             subprocess.run(["git", "rebase", "--abort"], check=False)
             subprocess.run(["git", "fetch", "origin", "main"], check=False)
