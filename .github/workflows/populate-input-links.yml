@@ -72,6 +72,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Checkout dokkarrr/adultinfo studio JSONs locally (_adultinfo/)
+        uses: actions/checkout@v4
+        with:
+          repository: dokkarrr/adultinfo
+          path: _adultinfo
+          fetch-depth: 1
+
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
@@ -138,7 +145,13 @@ jobs:
                   for l in done_file.read_text(encoding="utf-8", errors="ignore").splitlines()
                   if l.strip() and not l.strip().startswith("#")
               }
-          print(f"[+] Loaded {len(done_urls):,} already-uploaded URLs to exclude from alreadydownloaduploadedurls.txt", flush=True)
+          low_file = Path("video-not-match-low-match.txt")
+          if low_file.exists():
+              for _l in low_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                  _s = _l.strip()
+                  if _s and not _s.startswith("#"):
+                      done_urls.add(_s.split("|", 1)[0].strip().split()[0].strip())
+          print(f"[+] Loaded {len(done_urls):,} excluded URLs (already-uploaded + low/no-match)", flush=True)
 
           # 2. Load existing inputstudiolink.txt if appending
           out_file = Path("mainstudioinputfile/inputstudiolink.txt")
@@ -219,6 +232,9 @@ jobs:
               return items
 
           def fetch_studio_items(studio: str) -> list[dict]:
+              local_ai = Path(f"_adultinfo/{studio}.json")
+              if local_ai.is_file():
+                  return parse_studio_items(local_ai.read_text(encoding="utf-8", errors="replace"))
               raw_url = f"https://raw.githubusercontent.com/dokkarrr/adultinfo/main/{studio}.json"
               try:
                   req = urllib.request.Request(raw_url, headers={"User-Agent": "Mozilla/5.0"})

@@ -1,0 +1,2 @@
+# URLs with NO match or LOW match score (automatically skipped on future runs)
+# Format: url | score=<best_score> | <NO_MATCH/LOW_MATCH> | <reason>

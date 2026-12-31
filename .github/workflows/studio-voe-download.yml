@@ -117,6 +117,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Checkout dokkarrr/adultinfo studio JSONs locally (_adultinfo/)
+        uses: actions/checkout@v4
+        with:
+          repository: dokkarrr/adultinfo
+          path: _adultinfo
+          fetch-depth: 1
+
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
@@ -207,6 +214,14 @@ jobs:
               }
 
           done_urls = read_done()
+          low_file = Path("video-not-match-low-match.txt")
+          low_urls = set()
+          if low_file.exists():
+              for _l in low_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                  _s = _l.strip()
+                  if _s and not _s.startswith("#"):
+                      low_urls.add(_s.split("|", 1)[0].strip().split()[0].strip())
+          skip_urls = done_urls | low_urls
 
           # Fresh per-run report list (ONLY current run URLs + all candidate probabilities)
           current_run_items = []
@@ -256,6 +271,9 @@ jobs:
               return [it for it in (raw or []) if isinstance(it, dict) and it.get("url")]
 
           def fetch_studio_items(studio: str) -> list[dict]:
+              local_ai = Path(f"_adultinfo/{studio}.json")
+              if local_ai.is_file():
+                  return parse_adultinfo_json(local_ai.read_text(encoding="utf-8", errors="replace"))
               raw_url = f"https://raw.githubusercontent.com/dokkarrr/adultinfo/main/{studio}.json"
               try:
                   req = urllib.request.Request(raw_url, headers={"User-Agent": "Mozilla/5.0"})
@@ -316,7 +334,7 @@ jobs:
               added = 0
               for it in items:
                   url = str(it.get("url") or "").strip()
-                  if not url or url in seen or url in done_urls:
+                  if not url or url in seen or url in skip_urls:
                       continue
                   if model_matchers and not item_matches_models(it, model_matchers):
                       continue
@@ -415,7 +433,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for f in alreadydownloaduploadedurls.txt errors_facing_urls.txt downloadspeedbyserver.txt downloadperstream.txt current_run_report.json report.html docs/index.html docs/report.html video_finder_results*.html; do
+          for f in alreadydownloaduploadedurls.txt errors_facing_urls.txt video-not-match-low-match.txt downloadspeedbyserver.txt downloadperstream.txt current_run_report.json report.html docs/index.html docs/report.html video_finder_results*.html; do
             if [ -f "$f" ]; then
               git add -f "$f"
             fi

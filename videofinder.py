@@ -47,6 +47,7 @@ USER_AGENT = (
 DEFAULT_STUDIO_URL_FILE = "mainstudioinputfile/inputstudiolink.txt"
 DEFAULT_DONE_URL_FILE = "alreadydownloaduploadedurls.txt"
 DEFAULT_ERROR_URL_FILE = "errors_facing_urls.txt"
+DEFAULT_LOW_MATCH_FILE = "video-not-match-low-match.txt"
 NA_DB_URL = os.getenv("NA_DB_URL", "https://raw.githubusercontent.com/dokkarrr/adultinfo/main/naughtyamerica.json")
 NA_DB_TOKEN = os.getenv("NA_DB_TOKEN", "")
 
@@ -1691,6 +1692,49 @@ def read_studio_url_file(path: Path) -> list[str]:
     return urls
 
 
+
+def read_low_match_url_set(path: Path) -> set[str]:
+    """Return normalized lowercase URLs already recorded in video-not-match-low-match.txt."""
+    if not path.is_file():
+        return set()
+    urls: set[str] = set()
+    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        u = s.split("|", 1)[0].strip().split()[0].strip()
+        if u.startswith(("http://", "https://")):
+            urls.add(u.rstrip("/").lower())
+    return urls
+
+
+def append_low_match_url(
+    path: Path,
+    url: str,
+    best_score: float = 0.0,
+    confidence: str = "NO_MATCH",
+    reason: str = "",
+) -> None:
+    """Append a non-matched or low-match URL to video-not-match-low-match.txt (deduplicated)."""
+    u = (url or "").strip()
+    if not u:
+        return
+    existing = read_low_match_url_set(path)
+    if u.rstrip("/").lower() in existing:
+        return
+    if not path.is_file():
+        path.write_text(
+            "# URLs with NO match or LOW match score (automatically skipped on future runs)\n"
+            "# Format: url | score=<best_score> | <NO_MATCH/LOW_MATCH> | <reason>\n",
+            encoding="utf-8",
+        )
+    tag = "NO_MATCH" if best_score <= 0 else "LOW_MATCH"
+    clean_reason = " ".join((reason or "").split())[:200]
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(f"{u} | score={best_score:.2f} | {tag} ({confidence}) | {clean_reason}\n")
+    print(f"[~] Recorded {tag} URL in {path.name}: {u} (best_score={best_score:.2f})", flush=True)
+
+
 def read_done_url_set(path: Path) -> set[str]:
     """Load already downloaded & VOE-uploaded studio URLs (normalized) to auto-skip."""
     done: set[str] = set()
@@ -1855,6 +1899,7 @@ def main() -> int:
     parser.add_argument("--no-voe", action="store_true", help="Skip automatic VOE.sx upload after downloading")
     parser.add_argument("--done-file", type=Path, default=Path(__file__).with_name(DEFAULT_DONE_URL_FILE), help=f"File tracking already downloaded+VOE uploaded URLs (default: {DEFAULT_DONE_URL_FILE})")
     parser.add_argument("--error-file", type=Path, default=Path(__file__).with_name(DEFAULT_ERROR_URL_FILE), help=f"File tracking URLs that faced extraction/download/upload errors (default: {DEFAULT_ERROR_URL_FILE})")
+    parser.add_argument("--low-match-file", type=Path, default=Path(__file__).with_name(DEFAULT_LOW_MATCH_FILE), help=f"File tracking unmatched or low-match URLs to auto-skip (default: {DEFAULT_LOW_MATCH_FILE})")
     parser.add_argument("--cleanup-every", type=int, default=10, help="After N completed downloads+VOE uploads, delete local videos & clean completed GitHub runs/artifacts/logs (default: 10; 0 to disable)")
     args = parser.parse_args()
 
@@ -1878,7 +1923,9 @@ def main() -> int:
             return 1
         done_file = args.done_file
         already_done = read_done_url_set(done_file)
-        pending_urls = [u for u in studio_urls if u.rstrip("/").lower() not in already_done]
+        already_low = read_low_match_url_set(args.low_match_file)
+        skip_set = already_done | already_low
+        pending_urls = [u for u in studio_urls if u.rstrip("/").lower() not in skip_set]
         skipped_done = len(studio_urls) - len(pending_urls)
         print(
             f"[+] Loaded {len(studio_urls)} studio URL(s) from {url_file} "
@@ -2035,6 +2082,11 @@ def _run_single_query(args: argparse.Namespace, skip_hosts: set[str], no_open: b
         if args.url.strip().rstrip("/").lower() in already_done:
             print(f"[~] Skipping URL already in {args.done_file.name}: {args.url}", flush=True)
             return 0, {"status": "SKIPPED_DONE", "url": args.url}
+    if args.url and hasattr(args, "low_match_file") and args.low_match_file:
+        already_low = read_low_match_url_set(args.low_match_file)
+        if args.url.strip().rstrip("/").lower() in already_low:
+            print(f"[~] Skipping URL already in {args.low_match_file.name}: {args.url}", flush=True)
+            return 0, {"status": "SKIPPED_LOW_MATCH", "url": args.url}
     query = load_query_from_args(args)
     print("Query:", query)
     match_sites_list = [s.strip() for s in (args.match_sites or "").split(",") if s.strip()]
@@ -2056,6 +2108,21 @@ def _run_single_query(args: argparse.Namespace, skip_hosts: set[str], no_open: b
             f"   {rec.get('title', '')} | date={rec.get('upload_date', '')} | dur={rec.get('duration', '')}\n"
             f"   {rec.get('url', '')}"
         )
+
+    # Record NO_MATCH or LOW_MATCH URLs in video-not-match-low-match.txt so future runs auto-skip them
+    if args.url and hasattr(args, "low_match_file") and args.low_match_file:
+        top_score = float(matches[0].get("score") or 0.0) if matches else 0.0
+        top_conf = str(matches[0].get("confidence") or "NO_MATCH") if matches else "NO_MATCH"
+        if not matches:
+            append_low_match_url(args.low_match_file, args.url, 0.0, "NO_MATCH", "No matches found across sitemap databases")
+        elif top_score < args.min_download_score or top_conf.upper() == "LOW":
+            append_low_match_url(
+                args.low_match_file,
+                args.url,
+                top_score,
+                top_conf,
+                f"Top match score {top_score:.2f} below threshold {args.min_download_score}",
+            )
 
     download_info: dict | None = None
     if not args.no_download and matches:
