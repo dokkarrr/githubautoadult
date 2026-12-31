@@ -1445,7 +1445,8 @@ def _record_server_download_speed(
                 continue
             if in_log and ln.strip():
                 prev_daily.append(ln)
-    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    from datetime import timezone as _tz
+    now_utc = datetime.now(_tz.utc).strftime("%Y-%m-%d %H:%M UTC")
     size_mib = size_bytes / (1024 * 1024)
     entry_line = f"{now_utc} | {server} | {speed_mib_s:.2f} MiB/s | {size_mib:.1f} MiB in {elapsed_sec:.1f}s | {fp.name} | {cand_url}"
     prev_daily.append(entry_line)
