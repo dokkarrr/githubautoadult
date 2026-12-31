@@ -1,10 +1,11 @@
 # Download Speed by Server (sorted high to low by average MiB/s)
 # Format: rank | server | avg_speed | best_speed | last_speed | downloads
-1 | pornhd3x.tv | 83.14 MiB/s | best: 124.78 MiB/s | last: 104.99 MiB/s | downloads: 42
+1 | pornhd3x.tv | 84.50 MiB/s | best: 124.78 MiB/s | last: 119.37 MiB/s | downloads: 46
 2 | 4kporno.xxx | 53.21 MiB/s | best: 204.43 MiB/s | last: 204.43 MiB/s | downloads: 12
-3 | porntrex.com | 13.98 MiB/s | best: 15.98 MiB/s | last: 15.98 MiB/s | downloads: 2
-4 | fullvideosporn.com | 4.27 MiB/s | best: 11.14 MiB/s | last: 11.14 MiB/s | downloads: 3
-5 | xxvideoss.org | 3.72 MiB/s | best: 3.72 MiB/s | last: 3.72 MiB/s | downloads: 1
-6 | watchporn.to | 1.20 MiB/s | best: 1.94 MiB/s | last: 1.67 MiB/s | downloads: 8
-7 | freepornvideos.xxx | 0.56 MiB/s | best: 0.74 MiB/s | last: 0.74 MiB/s | downloads: 3
-8 | fpo.xxx | 0.48 MiB/s | best: 0.88 MiB/s | last: 0.88 MiB/s | downloads: 5
+3 | xmegadrive.com | 41.10 MiB/s | best: 41.10 MiB/s | last: 41.10 MiB/s | downloads: 1
+4 | porntrex.com | 13.98 MiB/s | best: 15.98 MiB/s | last: 15.98 MiB/s | downloads: 2
+5 | fullvideosporn.com | 4.27 MiB/s | best: 11.14 MiB/s | last: 11.14 MiB/s | downloads: 3
+6 | xxvideoss.org | 3.72 MiB/s | best: 3.72 MiB/s | last: 3.72 MiB/s | downloads: 1
+7 | watchporn.to | 1.20 MiB/s | best: 1.94 MiB/s | last: 1.67 MiB/s | downloads: 8
+8 | freepornvideos.xxx | 0.56 MiB/s | best: 0.74 MiB/s | last: 0.74 MiB/s | downloads: 3
+9 | fpo.xxx | 0.48 MiB/s | best: 0.88 MiB/s | last: 0.88 MiB/s | downloads: 5
