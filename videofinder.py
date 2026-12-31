@@ -1459,6 +1459,55 @@ def _record_server_download_speed(
     return speed_mib_s
 
 
+
+_DEFAULT_SERVER_SPEED_HINTS = {
+    "pornhd3x.tv": 75.0,
+    "eporner.com": 30.0,
+    "porntrex.com": 15.0,
+    "xxvideoss.org": 12.0,
+    "xozilla.com": 8.0,
+    "xmegadrive.com": 8.0,
+    "watchporn.to": 1.0,
+    "fullvideosporn.com": 0.85,
+    "freepornvideos.xxx": 0.45,
+    "fpo.xxx": 0.35,
+    "4kporno.xxx": 0.30,
+}
+
+
+def _load_server_speed_map(speed_file: Path | None = None) -> dict[str, float]:
+    speeds = dict(_DEFAULT_SERVER_SPEED_HINTS)
+    p = speed_file or Path(__file__).with_name(DEFAULT_SPEED_FILE)
+    if p.is_file():
+        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if not s or s.startswith("#"):
+                continue
+            m = re.match(r"^\d+\s*\|\s*([^|\s]+)\s*\|\s*([\d.]+)\s*MiB/s", s, re.I)
+            if m:
+                speeds[m.group(1).strip().lower()] = float(m.group(2))
+    return speeds
+
+
+def _reorder_eligible_by_speed(eligible: list[dict]) -> list[dict]:
+    """Among strong matches (EXACT >= 95 or within 25 pts of top score), prefer fastest download servers first."""
+    if len(eligible) <= 1:
+        return eligible
+    speeds = _load_server_speed_map()
+    top_score = float(eligible[0].get("score") or 0.0)
+    strong_floor = max(85.0, top_score - 30.0)
+
+    def _speed_of(m: dict) -> float:
+        rec = m.get("record") or {}
+        srv = _normalize_server_host(str(rec.get("url") or rec.get("host") or ""))
+        return speeds.get(srv, 5.0)
+
+    strong = [m for m in eligible if float(m.get("score") or 0.0) >= strong_floor]
+    rest = [m for m in eligible if float(m.get("score") or 0.0) < strong_floor]
+    strong.sort(key=lambda m: (_speed_of(m), float(m.get("score") or 0.0)), reverse=True)
+    return strong + rest
+
+
 def _is_skipped_host(url: str, skip_hosts: set[str]) -> bool:
     host = (urlparse(url).netloc or "").lower()
     if host.startswith("www."):
@@ -1509,6 +1558,7 @@ def auto_download_best_match(
             "attempts": [],
         }
 
+    eligible = _reorder_eligible_by_speed(eligible)
     attempts: list[dict] = []
     tried_matches = 0
     for rank, match in enumerate(eligible, start=1):

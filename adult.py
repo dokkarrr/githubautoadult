@@ -1146,17 +1146,17 @@ def build_ydl_opts(
         "test": test,
     }
     if not test and shutil.which("aria2c"):
-        c = str(max(1, min(connections, 4)))
+        c = str(max(4, min(connections * 2, 16)))
         opts["external_downloader"] = {"default": "aria2c", "m3u8": "native", "m3u8_native": "native"}
         opts["external_downloader_args"] = {
             "aria2c": [
-                "-x", c, "-s", c, "-k", "2M",
+                "-x", c, "-s", c, "-k", "1M",
                 "--file-allocation=none",
                 "--max-tries=8",
-                "--retry-wait=3",
+                "--retry-wait=2",
                 "--max-file-not-found=3",
                 "--timeout=30",
-                "--connect-timeout=20",
+                "--connect-timeout=15",
             ]
         }
     if list_formats:
@@ -1476,13 +1476,13 @@ def _run_yt_dlp(url: str, opts: dict, list_formats: bool = False, connections: i
     ):
         run_opts["external_downloader_args"] = {
             "aria2c": [
-                "-x", "2", "-s", "2", "-k", "2M",
+                "-x", "4", "-s", "4", "-k", "1M",
                 "--file-allocation=none",
-                "--max-tries=10",
-                "--retry-wait=4",
+                "--max-tries=6",
+                "--retry-wait=2",
                 "--max-file-not-found=3",
-                "--timeout=30",
-                "--connect-timeout=20",
+                "--timeout=25",
+                "--connect-timeout=15",
             ]
         }
     try:
