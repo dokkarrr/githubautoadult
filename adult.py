@@ -2413,72 +2413,20 @@ _STUDIO_DISPLAY_NAMES = {
 }
 
 
-_STUDIO_SHORT_CODES: dict[str, str] = {
-    "naughtyamerica": "na",
-    "brazzers": "br",
-    "vixen": "vi",
-    "bellesa": "be",
-    "bellesahouse": "bh",
-    "nubilefilms": "nf",
-    "nubilesporn": "np",
-    "blacked": "bl",
-    "blackedraw": "bw",
-    "tushy": "tu",
-    "tushyraw": "tr",
-    "deeper": "dp",
-    "slayed": "sl",
-    "milfy": "my",
-    "wifey": "wy",
-    "realitykings": "rk",
-    "mofos": "mf",
-    "twistys": "tw",
-    "babes": "bb",
-    "digitalplayground": "dg",
-    "fakehub": "fh",
-    "sexyhub": "sh",
-    "teamskeet": "ts",
-    "momsteachsex": "mt",
-    "nfbusty": "nb",
-    "girlsonlyporn": "gp",
-    "hotcrazymess": "hc",
-    "thatsitcomshow": "tc",
-}
-
-
-def _extract_url_slug(url: str) -> str:
-    if not url:
-        return ""
-    path = urlparse(url.strip()).path.rstrip("/")
-    parts = [p for p in path.split("/") if p]
-    if not parts:
-        return ""
-    slug = re.sub(r"\.(?:html?|php)$", "", parts[-1], flags=re.I)
-    return re.sub(r"[^A-Za-z0-9_-]+", "-", slug).strip("-")
-
-
 def build_exact_filename(
     title: str,
     upload_date: str = "",
     ext: str = ".mp4",
-    max_total_bytes: int = 210,
+    max_total_bytes: int = 180,
     studio: str = "",
     models: list[str] | str = "",
-    studio_url: str = "",
 ) -> str:
-    """Format '[<code> <urlslug>] <Original Title> - <Models> (<upload_date>).mp4' guaranteed <= max_total_bytes UTF-8 bytes."""
+    """Format '[Studio] <Original Title> - <Models> (<upload_date>).mp4' guaranteed <= max_total_bytes UTF-8 bytes."""
     if not ext.startswith("."):
         ext = "." + ext
     raw_st = (studio or "").strip()
-    st_key = re.sub(r"[^a-z0-9]+", "", raw_st.lower())
-    st_code = _STUDIO_SHORT_CODES.get(st_key, st_key[:2] if st_key else "")
-    slug = _extract_url_slug(studio_url)
-    if st_code and slug:
-        st_clean = sanitize_filename(f"{st_code} {slug}", max_bytes=90)
-    elif st_code:
-        st_clean = st_code
-    else:
-        st_pretty = _STUDIO_DISPLAY_NAMES.get(raw_st.lower(), raw_st)
-        st_clean = sanitize_filename(st_pretty, max_bytes=32) if st_pretty else ""
+    st_pretty = _STUDIO_DISPLAY_NAMES.get(raw_st.lower(), raw_st)
+    st_clean = sanitize_filename(st_pretty, max_bytes=32) if st_pretty else ""
 
     if isinstance(models, list):
         mod_list = [str(m).strip() for m in models if str(m).strip()]
@@ -2490,7 +2438,7 @@ def build_exact_filename(
     mods_clean = sanitize_filename(", ".join(missing_mods[:4]), max_bytes=60) if missing_mods else ""
 
     d = sanitize_filename(upload_date, max_bytes=32) if upload_date else ""
-    studio_prefix = f"[{st_clean}] " if st_clean else ""
+    studio_prefix = f"[{st_clean}] " if (st_clean and st_clean.lower() not in title_low) else ""
     models_part = f" - {mods_clean}" if mods_clean else ""
     date_part = f" ({d})" if (d and d.lower() not in title_low) else ""
 
@@ -2512,9 +2460,8 @@ def rename_downloaded_file(
     upload_date: str = "",
     studio: str = "",
     models: list[str] | str = "",
-    studio_url: str = "",
 ) -> Path:
-    """Rename a downloaded video to '[<code> <urlslug>] <Original Title> - <Models> (<upload_date>).<ext>'."""
+    """Rename a downloaded video to '[Studio] <Original Title> - <Models> (<upload_date>).<ext>'."""
     src = Path(current_path)
     if not src.is_file() or not title:
         return src
@@ -2524,7 +2471,6 @@ def rename_downloaded_file(
         ext=src.suffix or ".mp4",
         studio=studio,
         models=models,
-        studio_url=studio_url,
     )
     dst = src.with_name(target_name)
     if dst == src:
@@ -2756,6 +2702,73 @@ def main() -> int:
             fh.write("\n".join(lines) + "\n")
 
     return 0 if failures == 0 else 1
+
+
+
+
+def get_next_voe_number(db_path: str | Path = "voedatabase.js") -> int:
+    p = Path(db_path)
+    if not p.is_file():
+        return 1
+    try:
+        raw = p.read_text(encoding="utf-8", errors="replace")
+        m = re.search(r"(\[.*\])", raw, re.S)
+        if not m:
+            return 1
+        data = json.loads(m.group(1))
+        if isinstance(data, list) and data:
+            return max(int(item.get("no", 0) or 0) for item in data if isinstance(item, dict)) + 1
+    except Exception:
+        pass
+    return 1
+
+
+def append_voe_database_entry(
+    voe_link: str,
+    studio_url: str = "",
+    download_url: str = "",
+    studio_title: str = "",
+    studio_upload_date: str = "",
+    studio_thumbnail: str = "",
+    voe_no: int | None = None,
+    db_path: str | Path = "voedatabase.js",
+) -> dict:
+    """Append a numbered record (1, 2, 3...) to voedatabase.js in the repo."""
+    from datetime import datetime, timezone
+    p = Path(db_path)
+    entries: list[dict] = []
+    if p.is_file():
+        try:
+            raw = p.read_text(encoding="utf-8", errors="replace")
+            m = re.search(r"(\[.*\])", raw, re.S)
+            if m:
+                loaded = json.loads(m.group(1))
+                if isinstance(loaded, list):
+                    entries = loaded
+        except Exception:
+            entries = []
+
+    next_no = voe_no if (voe_no and voe_no > 0) else (
+        max((int(x.get("no", 0) or 0) for x in entries if isinstance(x, dict)), default=0) + 1
+    )
+    rec = {
+        "no": next_no,
+        "voe_title": str(next_no),
+        "voe_link": voe_link,
+        "studio_url": studio_url,
+        "download_url": download_url,
+        "studio_title": studio_title,
+        "studio_upload_date": studio_upload_date,
+        "voe_upload_date": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "studio_thumbnail": studio_thumbnail,
+    }
+    entries.append(rec)
+    p.write_text(
+        "const VOE_DATABASE = " + json.dumps(entries, indent=2, ensure_ascii=False) + ";\n",
+        encoding="utf-8",
+    )
+    print(f"[voe-db] Saved #{next_no} to {p.name}", flush=True)
+    return rec
 
 
 if __name__ == "__main__":
