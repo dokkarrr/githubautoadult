@@ -1911,6 +1911,7 @@ def auto_download_best_match(
                                 orig_date,
                                 studio=orig_studio,
                                 models=orig_models,
+                                studio_url=(query.url if query and query.url else ""),
                             )
                         )
                     except Exception as ren_exc:
