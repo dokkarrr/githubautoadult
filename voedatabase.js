@@ -1,1 +1,1 @@
-const VOE_DATABASE = [];
+[]
