@@ -2768,6 +2768,17 @@ def append_voe_database_entry(
         except Exception:
             entries = []
 
+    norm_studio = (studio_url or "").strip().rstrip("/").lower()
+    norm_voe = (voe_link or "").strip().rstrip("/").lower()
+    for existing in entries:
+        if not isinstance(existing, dict):
+            continue
+        ex_st = str(existing.get("studio_url") or "").strip().rstrip("/").lower()
+        ex_voe = str(existing.get("voe_link") or "").strip().rstrip("/").lower()
+        if (norm_studio and ex_st == norm_studio) or (norm_voe and ex_voe == norm_voe):
+            print(f"[voe-db] Duplicate skipped (already saved as slno={existing.get('slno') or existing.get('no')}): {studio_url or voe_link}", flush=True)
+            return existing
+
     next_no = voe_no if (voe_no and voe_no > 0) else (
         max((int(x.get("slno") or x.get("no") or 0) for x in entries if isinstance(x, dict)), default=0) + 1
     )
