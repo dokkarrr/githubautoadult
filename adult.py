@@ -2713,7 +2713,7 @@ def get_next_voe_number(db_path: str | Path = "voedatabase.json") -> int:
     try:
         data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
         if isinstance(data, list) and data:
-            return max(int(item.get("no", 0) or 0) for item in data if isinstance(item, dict)) + 1
+            return max(int(item.get("slno") or item.get("no") or 0) for item in data if isinstance(item, dict)) + 1
     except Exception:
         pass
     return 1
@@ -2769,7 +2769,7 @@ def append_voe_database_entry(
             entries = []
 
     next_no = voe_no if (voe_no and voe_no > 0) else (
-        max((int(x.get("no", 0) or 0) for x in entries if isinstance(x, dict)), default=0) + 1
+        max((int(x.get("slno") or x.get("no") or 0) for x in entries if isinstance(x, dict)), default=0) + 1
     )
     if isinstance(models, list):
         models_val = [str(m).strip() for m in models if str(m).strip()]
@@ -2777,10 +2777,11 @@ def append_voe_database_entry(
         models_val = [m.strip() for m in str(models or "").split(",") if m.strip()]
 
     rec = {
-        "no": next_no,
+        "slno": next_no,
         "voe_title": str(next_no),
         "voe_link": voe_link,
         "studio_url": studio_url,
+        "studio_thumbnail": studio_thumbnail,
         "download_url": download_url,
         "studio_title": studio_title,
         "models": models_val,
@@ -2791,10 +2792,10 @@ def append_voe_database_entry(
         "match_rates": match_rates or {},
         "studio_upload_date": studio_upload_date,
         "voe_upload_date": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-        "studio_thumbnail": studio_thumbnail,
     }
     entries.append(rec)
-    p.write_text(json.dumps(entries, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    lines = [json.dumps(item, ensure_ascii=False) for item in entries]
+    p.write_text("[\n" + ",\n".join(lines) + "\n]\n", encoding="utf-8")
     print(f"[voe-db] Saved #{next_no} to {p.name}", flush=True)
     return rec
 
