@@ -2,3 +2,5 @@
 # Format: url | score=<best_score> | <NO_MATCH/LOW_MATCH> | <reason>
 https://www.naughtyamerica.com/scene/nicole-aniston-fucking-in-the-ottoman-with-her-tits-22771 | score=86.26 | LOW_MATCH (HIGH) | Strict match gate rejected: 2/3 core signals without strong title/image confirmation (date=26.0, dur=0.0, title=13.04, image=14.22)
 https://www.naughtyamerica.com/scene/nicole-aniston-fucking-in-the-outdoors-with-her-tits-21369 | score=88.14 | LOW_MATCH (HIGH) | Strict match gate rejected: 2/3 core signals without strong title/image confirmation (date=26.0, dur=0.0, title=17.45, image=16.69)
+https://www.naughtyamerica.com/scene/nicole-aniston-fucking-in-the-bed-with-her-big-tits-20333 | score=64.11 | LOW_MATCH (MEDIUM) | Strict match gate rejected: score 64.11 below strict threshold 85.0
+https://www.naughtyamerica.com/scene/nicole-aniston-fucking-in-the-locker-room-with-her-petite-20305 | score=53.32 | LOW_MATCH (LOW) | Strict match gate rejected: score 53.32 below strict threshold 85.0
