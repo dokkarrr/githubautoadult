@@ -1681,11 +1681,12 @@ def _aiohttp_range_download(
             chunk_mb = _select_auto_chunk_mb(final_url, keep_alive)
             chunks = _build_aiohttp_chunk_plan(total_size, chunk_mb=chunk_mb, keep_alive=keep_alive)
             cdn_host = urlparse(final_url).netloc
+            site_label = (urlparse(req_headers.get("Referer") or media_url).netloc or cdn_host).lower().removeprefix("www.")
 
             print(
-                f"[aiohttp+uvloop] {dest_path.name}\n"
+                f"[aiohttp+uvloop] {dest_path.name}  {site_label}\n"
                 f"[aiohttp+uvloop] CDN={cdn_host} ({server_hdr}, keep-alive={keep_alive}) | "
-                f"{total_size / 1048576:.2f} MiB | workers={conns} | chunk={chunk_mb:g} MiB ({len(chunks)} chunks)",
+                f"{total_size / 1048576:.2f} MiB | workers={conns} | chunk={chunk_mb:g} MiB ({len(chunks)} chunks)  {site_label}",
                 flush=True,
             )
 
@@ -1804,7 +1805,7 @@ def _aiohttp_range_download(
                                     pct = (downloaded / total_size) * 100.0
                                     print(
                                         f"  [aiohttp+uvloop] {pct:5.1f}% of {total_size/1048576:6.1f} MiB | "
-                                        f"avg={spd:6.2f} MiB/s ({spd*8.3886:6.1f} Mbps) | w={active_limit} | 429/503={retries_429_503}",
+                                        f"avg={spd:6.2f} MiB/s ({spd*8.3886:6.1f} Mbps) | w={active_limit} | 429/503={retries_429_503}  {site_label}",
                                         flush=True,
                                     )
                                 if cur > e:
@@ -1845,7 +1846,7 @@ def _aiohttp_range_download(
             os.replace(part_path, dest_path)
             print(
                 f"[aiohttp+uvloop] DONE: {total_size/1048576:.2f} MiB in {elapsed:.2f}s "
-                f"({spd:.2f} MiB/s | {spd*8.3886:.1f} Mbps | w={conns}->{active_limit} | 429/503={retries_429_503})",
+                f"({spd:.2f} MiB/s | {spd*8.3886:.1f} Mbps | w={conns}->{active_limit} | 429/503={retries_429_503})  {site_label}",
                 flush=True,
             )
             return True
@@ -1941,8 +1942,9 @@ def _aiohttp_hls_download(
 
             workers = min(cap, len(seg_urls))
             tmp_dir = Path(tempfile.mkdtemp(prefix="hls_aiohttp_"))
+            site_label = (urlparse(req_headers.get("Referer") or m3u8_url).netloc or urlparse(m3u8_url).netloc).lower().removeprefix("www.")
             print(
-                f"[aiohttp+uvloop HLS] {dest_path.name} | {len(seg_urls)} segments | workers={workers}",
+                f"[aiohttp+uvloop HLS] {dest_path.name} | {len(seg_urls)} segments | workers={workers}  {site_label}",
                 flush=True,
             )
 
@@ -2022,7 +2024,7 @@ def _aiohttp_hls_download(
                     os.replace(remux_path, dest_path)
                 print(
                     f"[aiohttp+uvloop HLS] DONE: {downloaded/1048576:.2f} MiB in {elapsed:.2f}s "
-                    f"({spd:.2f} MiB/s | {spd*8.3886:.1f} Mbps | 429/503={retries})",
+                    f"({spd:.2f} MiB/s | {spd*8.3886:.1f} Mbps | 429/503={retries})  {site_label}",
                     flush=True,
                 )
                 return True
