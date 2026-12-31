@@ -51,6 +51,7 @@ DEFAULT_CHECKPOINT_FILES: list[str] = [
     DAILY_STREAM_SPEED_LOG_FILE,
     "current_run_report.json",
     "voe_report_data.json",
+    "voedatabase.js",
     "video_finder_results.html",
     "report.html",
     "docs/index.html",
