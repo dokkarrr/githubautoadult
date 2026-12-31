@@ -216,6 +216,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NA_DB_TOKEN: ${{ secrets.NA_DB_TOKEN }}
+          VOE_DB_TOKEN: ${{ secrets.VOE_DB_TOKEN }}
           PROXIES: ${{ secrets.PROXIES }}
           PROXY_URL: ${{ secrets.PROXY_URL }}
           RUN_NUMBER: ${{ github.run_number }}
@@ -392,6 +393,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NA_DB_TOKEN: ${{ secrets.NA_DB_TOKEN }}
+          VOE_DB_TOKEN: ${{ secrets.VOE_DB_TOKEN }}
           PROXIES: ${{ secrets.PROXIES }}
           PROXY_URL: ${{ secrets.PROXY_URL }}
           IN_URL: ${{ inputs.url }}
