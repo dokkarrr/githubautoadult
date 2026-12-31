@@ -1324,7 +1324,9 @@ def _build_aiohttp_chunk_plan(total_size: int, chunk_mb: float, keep_alive: bool
 
 
 def _select_auto_chunk_mb(cdn_url: str, keep_alive: bool) -> float:
-    if not keep_alive:
+    low = (cdn_url or "").lower()
+    # zload.cc / remote_control.php has NO burst buffer (steady ~0.5 MiB/s from byte 0) -> use 64 MiB chunks to avoid 200+ PHP requests
+    if not keep_alive or "zload.cc" in low or "remote_control.php" in low:
         return 64.0
     m_la = re.search(r"[?&]la=(\d+)", cdn_url)
     if m_la:
@@ -1396,7 +1398,7 @@ def _aiohttp_range_download(
                 return True
 
             # 2. Fast zero-throttle concurrency auto-tuner (512 KiB slices, locks strictly below 429/503 cap)
-            levels = sorted({n for n in (2, 4, 6, 8, 12, 16, 24, 32, 48, 64) if n <= cap} | {cap})
+            levels = sorted({n for n in (2, 4, 5, 6, 8, 12, 16, 24, 32, 48, 64) if n <= cap} | {cap})
             probe_slice = min(512 * 1024, max(65536, total_size // max(cap, 2)))
             best_n = 1
             best_spd = 0.0
