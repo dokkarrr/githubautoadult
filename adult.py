@@ -2413,20 +2413,72 @@ _STUDIO_DISPLAY_NAMES = {
 }
 
 
+_STUDIO_SHORT_CODES: dict[str, str] = {
+    "naughtyamerica": "na",
+    "brazzers": "br",
+    "vixen": "vi",
+    "bellesa": "be",
+    "bellesahouse": "bh",
+    "nubilefilms": "nf",
+    "nubilesporn": "np",
+    "blacked": "bl",
+    "blackedraw": "bw",
+    "tushy": "tu",
+    "tushyraw": "tr",
+    "deeper": "dp",
+    "slayed": "sl",
+    "milfy": "my",
+    "wifey": "wy",
+    "realitykings": "rk",
+    "mofos": "mf",
+    "twistys": "tw",
+    "babes": "bb",
+    "digitalplayground": "dg",
+    "fakehub": "fh",
+    "sexyhub": "sh",
+    "teamskeet": "ts",
+    "momsteachsex": "mt",
+    "nfbusty": "nb",
+    "girlsonlyporn": "gp",
+    "hotcrazymess": "hc",
+    "thatsitcomshow": "tc",
+}
+
+
+def _extract_url_slug(url: str) -> str:
+    if not url:
+        return ""
+    path = urlparse(url.strip()).path.rstrip("/")
+    parts = [p for p in path.split("/") if p]
+    if not parts:
+        return ""
+    slug = re.sub(r"\.(?:html?|php)$", "", parts[-1], flags=re.I)
+    return re.sub(r"[^A-Za-z0-9_-]+", "-", slug).strip("-")
+
+
 def build_exact_filename(
     title: str,
     upload_date: str = "",
     ext: str = ".mp4",
-    max_total_bytes: int = 180,
+    max_total_bytes: int = 210,
     studio: str = "",
     models: list[str] | str = "",
+    studio_url: str = "",
 ) -> str:
-    """Format '[Studio] <Original Title> - <Models> (<upload_date>).mp4' guaranteed <= max_total_bytes UTF-8 bytes."""
+    """Format '[<code> <urlslug>] <Original Title> - <Models> (<upload_date>).mp4' guaranteed <= max_total_bytes UTF-8 bytes."""
     if not ext.startswith("."):
         ext = "." + ext
     raw_st = (studio or "").strip()
-    st_pretty = _STUDIO_DISPLAY_NAMES.get(raw_st.lower(), raw_st)
-    st_clean = sanitize_filename(st_pretty, max_bytes=32) if st_pretty else ""
+    st_key = re.sub(r"[^a-z0-9]+", "", raw_st.lower())
+    st_code = _STUDIO_SHORT_CODES.get(st_key, st_key[:2] if st_key else "")
+    slug = _extract_url_slug(studio_url)
+    if st_code and slug:
+        st_clean = sanitize_filename(f"{st_code} {slug}", max_bytes=90)
+    elif st_code:
+        st_clean = st_code
+    else:
+        st_pretty = _STUDIO_DISPLAY_NAMES.get(raw_st.lower(), raw_st)
+        st_clean = sanitize_filename(st_pretty, max_bytes=32) if st_pretty else ""
 
     if isinstance(models, list):
         mod_list = [str(m).strip() for m in models if str(m).strip()]
@@ -2438,7 +2490,7 @@ def build_exact_filename(
     mods_clean = sanitize_filename(", ".join(missing_mods[:4]), max_bytes=60) if missing_mods else ""
 
     d = sanitize_filename(upload_date, max_bytes=32) if upload_date else ""
-    studio_prefix = f"[{st_clean}] " if (st_clean and st_clean.lower() not in title_low) else ""
+    studio_prefix = f"[{st_clean}] " if st_clean else ""
     models_part = f" - {mods_clean}" if mods_clean else ""
     date_part = f" ({d})" if (d and d.lower() not in title_low) else ""
 
@@ -2460,8 +2512,9 @@ def rename_downloaded_file(
     upload_date: str = "",
     studio: str = "",
     models: list[str] | str = "",
+    studio_url: str = "",
 ) -> Path:
-    """Rename a downloaded video to '[Studio] <Original Title> - <Models> (<upload_date>).<ext>'."""
+    """Rename a downloaded video to '[<code> <urlslug>] <Original Title> - <Models> (<upload_date>).<ext>'."""
     src = Path(current_path)
     if not src.is_file() or not title:
         return src
@@ -2471,6 +2524,7 @@ def rename_downloaded_file(
         ext=src.suffix or ".mp4",
         studio=studio,
         models=models,
+        studio_url=studio_url,
     )
     dst = src.with_name(target_name)
     if dst == src:
