@@ -2821,6 +2821,37 @@ def append_voe_database_entry(
         )
     p.write_text("[\n" + ",\n".join(_fmt_entry(item) for item in entries) + "\n]\n", encoding="utf-8")
     print(f"[voe-db] Saved #{next_no} to {p.name}", flush=True)
+    voe_tok = (os.getenv("VOE_DB_TOKEN") or "").strip()
+    if voe_tok:
+        try:
+            api_url = "https://api.github.com/repos/dokkarrr/voedatabase-private/contents/voedatabase.json"
+            hdrs = {
+                "Authorization": f"Bearer {voe_tok}",
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "githubautoadult",
+                "Content-Type": "application/json",
+            }
+            cur_sha = None
+            try:
+                cur_resp = requests.get(api_url + "?ref=main", headers=hdrs, timeout=15)
+                if cur_resp.status_code == 200:
+                    cur_sha = cur_resp.json().get("sha")
+            except Exception:
+                pass
+            payload = {
+                "message": f"Add slno #{next_no} to private voedatabase.json",
+                "branch": "main",
+                "content": base64.b64encode(p.read_bytes()).decode("ascii"),
+            }
+            if cur_sha:
+                payload["sha"] = cur_sha
+            pr = requests.put(api_url, headers=hdrs, json=payload, timeout=20)
+            if pr.status_code in (200, 201):
+                print(f"[voe-db] Synced #{next_no} immediately to private repo dokkarrr/voedatabase-private", flush=True)
+            else:
+                print(f"[voe-db] Immediate private sync HTTP {pr.status_code} (will retry at end of run)", flush=True)
+        except Exception as exc:
+            print(f"[voe-db] Immediate private sync error: {exc} (will retry at end of run)", flush=True)
     return rec
 
 
