@@ -1,0 +1,216 @@
+name: Match-Only Audit & Report (No Download/Upload)
+
+on:
+  workflow_dispatch:
+    inputs:
+      studio:
+        description: "Select a single studio, 'all' (28 studios), or 'queue' (input_studio_urls_queue.txt)"
+        type: choice
+        default: naughtyamerica
+        options:
+          - naughtyamerica
+          - brazzers
+          - vixen
+          - bellesa
+          - bellesahouse
+          - nubilefilms
+          - nubilesporn
+          - blacked
+          - blackedraw
+          - tushy
+          - tushyraw
+          - deeper
+          - slayed
+          - milfy
+          - wifey
+          - realitykings
+          - mofos
+          - twistys
+          - babes
+          - digitalplayground
+          - fakehub
+          - sexyhub
+          - teamskeet
+          - momsteachsex
+          - nfbusty
+          - girlsonlyporn
+          - hotcrazymess
+          - thatsitcomshow
+          - all
+          - queue
+      studios:
+        description: "Optional comma-separated multiple studios (overrides studio dropdown, e.g. naughtyamerica,brazzers,vixen)"
+        type: string
+        required: false
+        default: ""
+      urls:
+        description: "Optional selected studio URL(s) to check (comma or space separated; overrides studio selection)"
+        type: string
+        required: false
+        default: ""
+      models:
+        description: "Optional model filter (comma-separated, e.g. 'tru kait, nicole aniston')"
+        type: string
+        required: false
+        default: ""
+      match_site:
+        description: "Select a single .json site database to match against (or 'all')"
+        type: choice
+        default: all
+        options:
+          - all
+          - pornhd3x.tv
+          - freepornvideos.xxx
+          - 4kporno.xxx
+          - eporner.com
+          - fpo.xxx
+          - xozilla.com
+          - xmegadrive.com
+          - fullvideosporn.com
+          - porntrex.com
+          - watchporn.to
+          - xxvideoss.org
+          - pornhoarder
+          - pornx.to
+      match_sites:
+        description: "Optional comma-separated multiple .json databases (overrides match_site, e.g. pornhd3x.tv,4kporno.xxx,fpo1.json)"
+        type: string
+        required: false
+        default: ""
+      max_urls:
+        description: "Max studio scenes to audit (default: 30; 0 = up to 500)"
+        type: string
+        required: false
+        default: "30"
+      min_score:
+        description: "Strict minimum match score required to count as MATCHED (default: 85.0)"
+        type: string
+        required: false
+        default: "85.0"
+      skip_already_uploaded:
+        description: "Skip URLs already in completed_voe_uploaded_urls.txt (uncheck to audit all scenes)"
+        type: boolean
+        default: true
+      set_as_homepage:
+        description: "Also publish this Match-Only report to https://dokkarrr.github.io/githubautoadult/ homepage"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: match-only-audit-report
+  cancel-in-progress: false
+
+jobs:
+  match-only-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Checkout dokkarrr/adultinfo studio JSONs locally (_adultinfo/)
+        uses: actions/checkout@v4
+        with:
+          repository: dokkarrr/adultinfo
+          path: _adultinfo
+          fetch-depth: 1
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install lightweight dependencies (no ffmpeg / no video download)
+        run: |
+          python -m pip install --upgrade pip -q
+          pip install -q Pillow requests
+
+      - name: Run Match-Only Audit & Generate Stunning HTML Report (No Download / No Upload)
+        env:
+          STUDIO_SINGLE: ${{ inputs.studio || 'naughtyamerica' }}
+          STUDIOS_MULTI: ${{ inputs.studios || '' }}
+          CUSTOM_URLS: ${{ inputs.urls || '' }}
+          FILTER_MODELS: ${{ inputs.models || '' }}
+          MATCH_SITE: ${{ inputs.match_site || 'all' }}
+          MATCH_SITES: ${{ inputs.match_sites || '' }}
+          MAX_URLS: ${{ inputs.max_urls || '30' }}
+          MIN_SCORE: ${{ inputs.min_score || '85.0' }}
+          SKIP_UPLOADED: ${{ inputs.skip_already_uploaded }}
+          SET_HOMEPAGE: ${{ inputs.set_as_homepage }}
+        run: |
+          ARGS=(
+            --studio "$STUDIO_SINGLE"
+            --studios "$STUDIOS_MULTI"
+            --urls "$CUSTOM_URLS"
+            --models "$FILTER_MODELS"
+            --match-site "$MATCH_SITE"
+            --match-sites "$MATCH_SITES"
+            --max-urls "$MAX_URLS"
+            --min-score "$MIN_SCORE"
+          )
+          if [ "$SKIP_UPLOADED" = "true" ]; then
+            ARGS+=(--skip-uploaded)
+          fi
+          if [ "$SET_HOMEPAGE" = "true" ]; then
+            ARGS+=(--set-as-homepage)
+          fi
+          python match_only_audit.py "${ARGS[@]}"
+
+      - name: Publish Match-Only GitHub Pages Report
+        env:
+          SET_HOMEPAGE: ${{ inputs.set_as_homepage }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          FILES=(match_only_report.json match_report.html docs/match-report.html docs/.nojekyll)
+          if [ "$SET_HOMEPAGE" = "true" ] && [ -f docs/index.html ]; then
+            FILES+=(docs/index.html)
+          fi
+          for f in "${FILES[@]}"; do
+            if [ -e "$f" ]; then
+              git add -f "$f"
+            fi
+          done
+          if ! git diff --cached --quiet; then
+            git commit -m "Update Match-Only Audit Report [skip ci]"
+            git pull --rebase --autostash -X theirs origin main || {
+              git rebase --abort || true
+              git fetch origin main
+              git merge -X ours origin/main --no-edit || true
+            }
+            git push origin HEAD:main
+          fi
+
+      - name: Print Live GitHub Pages Match-Only Report URL
+        if: always()
+        run: |
+          echo ""
+          echo "================================================================================"
+          echo "  LIVE MATCH-ONLY AUDIT REPORT (NO DOWNLOAD / NO UPLOAD)"
+          echo "  Match-Only Report: https://dokkarrr.github.io/githubautoadult/match-report.html"
+          echo "  Dashboard Home:    https://dokkarrr.github.io/githubautoadult/"
+          echo "================================================================================"
+          {
+            echo "## Live Match-Only Audit Report (No Download / No Upload)"
+            echo ""
+            echo "- **Match-Only Report Page:** https://dokkarrr.github.io/githubautoadult/match-report.html"
+            echo "- **Dashboard Home:** https://dokkarrr.github.io/githubautoadult/"
+            if [ -f match_only_report.json ]; then
+              python - <<'PY'
+          import json
+          d = json.loads(open("match_only_report.json", encoding="utf-8").read())
+          meta = d.get("meta") or {}
+          items = d.get("items") or []
+          m = sum(1 for x in items if x.get("status") == "matched")
+          u = len(items) - m
+          rate = (m / len(items) * 100.0) if items else 0.0
+          print(f"- **Scope:** `{meta.get('scope', '')}` vs `{meta.get('db_scope', '')}`")
+          print(f"- **Result:** **{len(items)}** scene(s) audited in **{meta.get('elapsed_sec', 0)}s** — **{m} MATCHED ({rate:.1f}%)**, **{u} UNMATCHED**")
+          PY
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
