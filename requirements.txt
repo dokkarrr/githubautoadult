@@ -1,6 +1,7 @@
+aiohttp>=3.11.0
+uvloop>=0.21.0; sys_platform != "win32"
 beautifulsoup4
-curl_cffi
-requests
-yt-dlp
+curl_cffi>=0.7.0
+requests>=2.32.0
+yt-dlp>=2025.1.15
 Pillow
-

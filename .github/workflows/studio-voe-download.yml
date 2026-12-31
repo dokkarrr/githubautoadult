@@ -82,10 +82,10 @@ on:
         required: false
         default: "bestvideo+bestaudio/best"
       connections:
-        description: "Parallel connections for faster downloads (1-16)"
+        description: "Max parallel connections for aiohttp+uvloop+os.pwrite() engine (auto-tuned per CDN, 1-64)"
         type: string
         required: false
-        default: "8"
+        default: "32"
       cleanup_every:
         description: "Delete local downloaded files + completed runs/artifacts after every N VOE uploads (0 = off)"
         type: string
@@ -130,10 +130,10 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-      - name: Install system tools (ffmpeg, aria2)
+      - name: Install system tools (ffmpeg)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg aria2
+          sudo apt-get install -y -qq ffmpeg
 
       - name: Install Python dependencies
         run: |
@@ -154,7 +154,7 @@ jobs:
           MATCH_SITES: ${{ inputs.match_sites || '' }}
           MAX_URLS: ${{ inputs.max_urls || '30' }}
           FORMAT: ${{ inputs.format || 'bestvideo+bestaudio/best' }}
-          CONNECTIONS: ${{ inputs.connections || '8' }}
+          CONNECTIONS: ${{ inputs.connections || '32' }}
           CLEANUP_EVERY: ${{ inputs.cleanup_every || '10' }}
           TEST_MODE: ${{ inputs.test_mode || 'false' }}
         run: |
@@ -208,7 +208,7 @@ jobs:
               sys.exit(0)
 
           fmt = os.environ.get("FORMAT", "bestvideo+bestaudio/best")
-          conns = os.environ.get("CONNECTIONS", "8")
+          conns = os.environ.get("CONNECTIONS", "32")
           cleanup = os.environ.get("CLEANUP_EVERY", "10")
           test_mode = os.environ.get("TEST_MODE", "false").lower() == "true"
           proxy = os.environ.get("PROXY_URL", "").strip()

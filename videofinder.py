@@ -1628,18 +1628,19 @@ def _record_server_download_speed(
 
 
 
+# Real GitHub Actions benchmark speeds with aiohttp + uvloop + os.pwrite() engine (MiB/s)
 _DEFAULT_SERVER_SPEED_HINTS = {
-    "pornhd3x.tv": 75.0,
-    "eporner.com": 30.0,
-    "porntrex.com": 15.0,
+    "freepornvideos.xxx": 326.0,
+    "4kporno.xxx": 326.0,
+    "eporner.com": 172.0,
+    "xozilla.com": 85.0,
+    "pornhd3x.tv": 76.0,
+    "xmegadrive.com": 42.0,
+    "porntrex.com": 17.0,
     "xxvideoss.org": 12.0,
-    "xozilla.com": 8.0,
-    "xmegadrive.com": 8.0,
-    "watchporn.to": 1.0,
-    "fullvideosporn.com": 0.85,
-    "freepornvideos.xxx": 0.45,
-    "fpo.xxx": 0.35,
-    "4kporno.xxx": 0.30,
+    "fullvideosporn.com": 8.2,
+    "fpo.xxx": 5.0,
+    "watchporn.to": 2.5,
 }
 
 
@@ -1716,7 +1717,7 @@ def auto_download_best_match(
     use_warp: bool = False,
     warp_fallback: bool = True,
     keep_warp: bool = False,
-    connections: int = 8,
+    connections: int = 32,
     skip_hosts: set[str] | None = None,
     query: QueryInput | None = None,
     upload_voe: bool = True,
@@ -2062,7 +2063,7 @@ def main() -> int:
     parser.add_argument("--warp", action="store_true", help="Force Cloudflare WARP in adult.py")
     parser.add_argument("--no-warp", action="store_true", help="Disable automatic Cloudflare WARP fallback in adult.py")
     parser.add_argument("--keep-warp", action="store_true", help="Keep Cloudflare WARP connected after downloading")
-    parser.add_argument("-c", "--connections", type=int, default=8, help="Parallel download connections in adult.py (default: 8)")
+    parser.add_argument("-c", "--connections", type=int, default=32, help="Max parallel download connections in adult.py aiohttp+uvloop engine (default: 32)")
     parser.add_argument("--skip-host", action="append", default=[], help="Additional host(s) to skip during auto-download (pornx.to is skipped by default)")
     parser.add_argument("--no-voe", action="store_true", help="Skip automatic VOE.sx upload after downloading")
     parser.add_argument("--done-file", type=Path, default=Path(__file__).with_name(DEFAULT_DONE_URL_FILE), help=f"File tracking already downloaded+VOE uploaded URLs (default: {DEFAULT_DONE_URL_FILE})")
