@@ -47,7 +47,7 @@ USER_AGENT = (
 DEFAULT_STUDIO_URL_FILE = "mainstudioinputfile/inputstudiolink.txt"
 DEFAULT_DONE_URL_FILE = "alreadydownloaduploadedurls.txt"
 DEFAULT_ERROR_URL_FILE = "errors_facing_urls.txt"
-NA_DB_URL = os.getenv("NA_DB_URL", "https://raw.githubusercontent.com/dokkarrr/adultinfo/refs/heads/main/naughtyamerica.json")
+NA_DB_URL = os.getenv("NA_DB_URL", "https://raw.githubusercontent.com/dokkarrr/adultinfo/main/naughtyamerica.json")
 NA_DB_TOKEN = os.getenv("NA_DB_TOKEN", "")
 
 _NA_DB_CACHE: list[dict[str, str]] | None = None
@@ -163,18 +163,31 @@ def get_na_db_entries() -> list[dict[str, str]]:
     global _NA_DB_CACHE
     if _NA_DB_CACHE is not None:
         return _NA_DB_CACHE
-    local_na = Path(__file__).resolve().parent / "mainstudioinputfile" / "naughtyamerica.json"
-    if local_na.is_file():
-        raw = local_na.read_text(encoding="utf-8", errors="replace")
-        _NA_DB_CACHE = _parse_na_db_entries(raw)
-        return _NA_DB_CACHE
-    headers = {"User-Agent": USER_AGENT}
+    base_dir = Path(__file__).resolve().parent
+    for local_na in (base_dir / "_adultinfo" / "naughtyamerica.json", base_dir / "mainstudioinputfile" / "naughtyamerica.json"):
+        if local_na.is_file():
+            raw = local_na.read_text(encoding="utf-8", errors="replace")
+            _NA_DB_CACHE = _parse_na_db_entries(raw)
+            return _NA_DB_CACHE
+    # Try public unauthenticated URL first (sending an expired/scoped NA_DB_TOKEN causes HTTP 404 on public repos!)
+    candidates = [
+        (NA_DB_URL, {"User-Agent": USER_AGENT}),
+        ("https://raw.githubusercontent.com/dokkarrr/adultinfo/main/naughtyamerica.json", {"User-Agent": USER_AGENT}),
+    ]
     if NA_DB_TOKEN:
-        headers["Authorization"] = f"Bearer {NA_DB_TOKEN}"
-    req = urllib.request.Request(NA_DB_URL, headers=headers)
-    raw = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", errors="replace")
-    _NA_DB_CACHE = _parse_na_db_entries(raw)
-    return _NA_DB_CACHE
+        candidates.append((NA_DB_URL, {"User-Agent": USER_AGENT, "Authorization": f"Bearer {NA_DB_TOKEN}"}))
+    last_exc: Exception | None = None
+    for url_try, hdrs in candidates:
+        for attempt in range(2):
+            try:
+                req = urllib.request.Request(url_try, headers=hdrs)
+                raw = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", errors="replace")
+                _NA_DB_CACHE = _parse_na_db_entries(raw)
+                return _NA_DB_CACHE
+            except Exception as exc:
+                last_exc = exc
+                time.sleep(1.5 * (attempt + 1))
+    raise last_exc or RuntimeError("Could not load naughtyamerica.json")
 
 
 def lookup_naughtyamerica_db(url: str, scene_id: str) -> dict | None:
