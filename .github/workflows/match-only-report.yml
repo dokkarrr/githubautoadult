@@ -4,10 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       studio:
-        description: "Select a single studio, 'all' (28 studios), or 'queue' (input_studio_urls_queue.txt)"
+        description: "Input source: 'queue' = mainstudioinputfile/input_studio_urls_queue.txt (default), a single studio, or 'all' (28 studios)"
         type: choice
-        default: naughtyamerica
+        default: queue
         options:
+          - queue
           - naughtyamerica
           - brazzers
           - vixen
@@ -37,7 +38,6 @@ on:
           - hotcrazymess
           - thatsitcomshow
           - all
-          - queue
       studios:
         description: "Optional comma-separated multiple studios (overrides studio dropdown, e.g. naughtyamerica,brazzers,vixen)"
         type: string
@@ -132,7 +132,7 @@ jobs:
 
       - name: Run Match-Only Audit & Generate Stunning HTML Report (No Download / No Upload)
         env:
-          STUDIO_SINGLE: ${{ inputs.studio || 'naughtyamerica' }}
+          STUDIO_SINGLE: ${{ inputs.studio || 'queue' }}
           STUDIOS_MULTI: ${{ inputs.studios || '' }}
           CUSTOM_URLS: ${{ inputs.urls || '' }}
           FILTER_MODELS: ${{ inputs.models || '' }}
