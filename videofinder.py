@@ -768,7 +768,7 @@ def compute_image_signature(source: str) -> tuple[int, list[float]] | None:
     try:
         img = _load_pil_image(source).convert("RGB")
         gray = img.convert("L").resize((9, 8))
-        pixels = list(gray.getdata())
+        pixels = list(gray.get_flattened_data()) if hasattr(gray, "get_flattened_data") else list(gray.getdata())
         bits = 0
         for row in range(8):
             for col in range(8):
@@ -882,9 +882,9 @@ def canonical_video_key(url: str) -> tuple[str, bool]:
 # -------------------- Stage 1 & 2: Fast Scan + High-Accuracy Score --------------------
 
 def confidence_label(score: float) -> str:
-    if score >= 95:
+    if score >= 120:
         return "EXACT"
-    if score >= 75:
+    if score >= 85:
         return "HIGH"
     if score >= 55:
         return "MEDIUM"
@@ -928,7 +928,8 @@ def score_metadata(
             extra = (len(matched_models) - 1) / max(1, len(query.models) - 1)
             bd["models"] = round(28.0 + 7.0 * extra, 2)
         else:
-            bd["models"] = round(25.0 * (len(matched_models) / len(query.models)), 2)
+            # Primary performer missing -> keep partial/male-only match low so it cannot trigger a false download
+            bd["models"] = round(10.0 * (len(matched_models) / len(query.models)), 2)
     else:
         bd["models"] = 0.0
 
@@ -1204,7 +1205,13 @@ def search_pipeline(
                     item["breakdown"]["video_frames"] = v_pts
                     item["score"] = round(item["score"] + v_pts, 2)
 
-    shortlist.sort(key=lambda x: x["score"], reverse=True)
+    def _rank_key(item: dict) -> tuple[float, float, float]:
+        bd = item.get("breakdown") or {}
+        core3 = float(bd.get("models") or 0.0) + float(bd.get("date") or 0.0) + float(bd.get("duration") or 0.0)
+        sec2 = float(bd.get("title") or 0.0) + float(bd.get("image") or 0.0)
+        return (float(item.get("score") or 0.0), core3, sec2)
+
+    shortlist.sort(key=_rank_key, reverse=True)
     final_results = shortlist[:top_k]
     for item in final_results:
         item["confidence"] = confidence_label(item["score"])
@@ -1658,10 +1665,91 @@ def _load_server_speed_map(speed_file: Path | None = None) -> dict[str, float]:
     return speeds
 
 
-def _reorder_eligible_by_speed(eligible: list[dict], skip_hosts: set[str] | None = None) -> list[dict]:
-    """Among strong allowed matches (within 30 pts of top allowed score, >= 85), prefer fastest download servers first."""
-    if len(eligible) <= 1:
-        return eligible
+def _match_core3_and_sec(match: dict) -> tuple[float, float]:
+    bd = match.get("breakdown") or {}
+    core3 = float(bd.get("models") or 0.0) + float(bd.get("date") or 0.0) + float(bd.get("duration") or 0.0)
+    sec2 = float(bd.get("title") or 0.0) + float(bd.get("image") or 0.0)
+    return core3, sec2
+
+
+def _passes_strict_match_gate(
+    match: dict, query: QueryInput | None = None, min_score: float = 85.0
+) -> tuple[bool, str]:
+    """Strict accuracy gate: only download highest-accuracy matches.
+    Core-3 priority: (1) Models, (2) Upload Date, (3) Duration — then confirmed by (4) Best Title & (5) Image.
+    Blocks false-positive MEDIUM/partial hits (e.g. wrong scene sharing only 1 performer or similar duration).
+    """
+    score = float(match.get("score") or 0.0)
+    if score < min_score:
+        return False, f"score {score:.2f} below strict threshold {min_score:.1f}"
+
+    bd = match.get("breakdown") or {}
+    models_pts = float(bd.get("models") or 0.0)
+    date_pts = float(bd.get("date") or 0.0)
+    dur_pts = float(bd.get("duration") or 0.0)
+    scene_id_pts = float(bd.get("scene_id") or 0.0)
+    subsite_pts = float(bd.get("subsite") or 0.0)
+    title_pts = float(bd.get("title") or 0.0)
+    image_pts = float(bd.get("image") or 0.0)
+
+    # Exact studio scene_id match is authoritative unless known date/duration explicitly conflicts
+    if scene_id_pts >= 35.0 and date_pts >= 0.0 and dur_pts >= 0.0:
+        return True, "exact scene_id match"
+
+    # Never download when upload date (>30d off) or duration (>60s off) explicitly conflicts
+    if date_pts < 0.0:
+        return False, f"upload date conflict (date={date_pts})"
+    if dur_pts < 0.0:
+        return False, f"duration conflict (duration={dur_pts})"
+
+    has_models_query = bool(query and query.models)
+    if has_models_query:
+        # Must match primary performer or all performers (>=25 pts; blocks male-only accidental hits)
+        if models_pts < 25.0:
+            return False, f"primary model missing (models={models_pts})"
+
+        core_date_ok = date_pts >= 8.0      # within +/-7 days (30=exact, 26=+/-1d, 18=+/-3d)
+        core_dur_ok = dur_pts >= 30.0       # within +/-60s
+        title_strong = title_pts >= 18.0
+        image_strong = image_pts >= 18.0
+        subsite_title_ok = (subsite_pts >= 12.0 and title_pts >= 14.0)
+
+        # Tier 1: All 3 core signals match (Models + Upload Date + Duration)
+        if core_date_ok and core_dur_ok:
+            if title_pts >= 12.0 or image_pts >= 15.0 or subsite_pts >= 12.0:
+                return True, "all 3 core signals (models+date+duration) matched"
+            return False, f"core-3 matched but weak title/image (title={title_pts}, image={image_pts})"
+
+        # Tier 2: 2 of 3 core signals match (e.g. Models+Date on site missing duration, or Models+Duration missing date)
+        # -> Require confirmation by best title OR strong image OR subsite+title
+        if core_date_ok or core_dur_ok:
+            if title_strong or image_strong or subsite_title_ok:
+                return True, "2/3 core signals + title/image confirmation"
+            return False, (
+                f"2/3 core signals without strong title/image confirmation "
+                f"(date={date_pts}, dur={dur_pts}, title={title_pts}, image={image_pts})"
+            )
+
+        # Tier 3: Only Models matched (neither date nor duration matched) -> require BOTH strong title AND strong image
+        if title_pts >= 22.0 and image_pts >= 18.0:
+            return True, "models + strong title + strong image"
+        return False, (
+            f"missing both date ({date_pts}) & duration ({dur_pts}) without both strong title ({title_pts}) & image ({image_pts})"
+        )
+
+    # Title-only query (no models supplied): require strong title + at least one corroborating signal
+    if title_pts >= 35.0 and (date_pts >= 8.0 or dur_pts >= 30.0 or image_pts >= 18.0 or score >= 95.0):
+        return True, "strong title-only match"
+    return False, f"insufficient title/metadata confidence (score={score:.2f}, title={title_pts})"
+
+
+def _reorder_eligible_by_speed(
+    eligible: list[dict], skip_hosts: set[str] | None = None, min_score: float = 85.0
+) -> list[dict]:
+    """Keep ONLY the highest-match band (within 15 pts of top allowed verified match),
+    then prefer the fastest download server among those equivalent highest-accuracy mirrors."""
+    if not eligible:
+        return []
     blocked = {h.lower().removeprefix("www.") for h in (skip_hosts or set()) if h}
 
     def _first_allowed_url(m: dict) -> str:
@@ -1674,21 +1762,24 @@ def _reorder_eligible_by_speed(eligible: list[dict], skip_hosts: set[str] | None
     # Exclude matches whose URLs are all on skipped hosts BEFORE computing top_score
     allowed = [m for m in eligible if _first_allowed_url(m)] if blocked else list(eligible)
     if len(allowed) <= 1:
-        return allowed or eligible
+        return allowed
 
     speeds = _load_server_speed_map()
     top_score = float(allowed[0].get("score") or 0.0)
-    strong_floor = max(85.0, top_score - 30.0)
+    # Only download mirrors in the highest-match band (within 15 pts of top verified score, >= min_score)
+    highest_floor = max(min_score, top_score - 15.0)
 
     def _speed_of(m: dict) -> float:
         u = _first_allowed_url(m) or str((m.get("record") or {}).get("url") or "")
         srv = _normalize_server_host(u)
         return speeds.get(srv, 5.0)
 
-    strong = [m for m in allowed if float(m.get("score") or 0.0) >= strong_floor]
-    rest = [m for m in allowed if float(m.get("score") or 0.0) < strong_floor]
-    strong.sort(key=lambda m: (_speed_of(m), float(m.get("score") or 0.0)), reverse=True)
-    return strong + rest
+    highest_band = [m for m in allowed if float(m.get("score") or 0.0) >= highest_floor]
+    highest_band.sort(
+        key=lambda m: (_speed_of(m), _match_core3_and_sec(m)[0], _match_core3_and_sec(m)[1], float(m.get("score") or 0.0)),
+        reverse=True,
+    )
+    return highest_band
 
 
 def _is_skipped_host(url: str, skip_hosts: set[str]) -> bool:
@@ -1710,7 +1801,7 @@ def auto_download_best_match(
     matches: list[dict],
     output_dir: Path,
     fmt: str = "bestvideo+bestaudio/best",
-    min_score: float = 55.0,
+    min_score: float = 85.0,
     max_tries: int = 5,
     test: bool = False,
     proxy: str | None = None,
@@ -1722,13 +1813,32 @@ def auto_download_best_match(
     query: QueryInput | None = None,
     upload_voe: bool = True,
 ) -> dict:
-    """Download the highest-accuracy match via adult.py, falling back down the shortlist if a host fails."""
+    """Download ONLY the highest-accuracy verified match via adult.py (models+date+duration first, then title+image)."""
     blocked = {h.lower().removeprefix("www.") for h in (skip_hosts if skip_hosts is not None else SKIP_DOWNLOAD_HOSTS) if h}
-    eligible = [m for m in matches if m.get("score", 0) >= min_score]
+    eligible: list[dict] = []
+    first_reject = ""
+    for m in matches:
+        ok, reason = _passes_strict_match_gate(m, query=query, min_score=min_score)
+        if ok:
+            eligible.append(m)
+        elif not first_reject:
+            first_reject = reason
     if not eligible:
+        msg = f"No match passed strict highest-match gate (min={min_score:.1f}; top rejected: {first_reject or 'no matches'})."
+        print(f"[~] {msg}", flush=True)
         return {
             "status": "SKIPPED",
-            "message": f"No match reached minimum auto-download score ({min_score} pts).",
+            "message": msg,
+            "attempts": [],
+        }
+
+    eligible = _reorder_eligible_by_speed(eligible, skip_hosts=blocked, min_score=min_score)
+    if not eligible:
+        msg = f"Verified high match(es) only exist on excluded hosts ({', '.join(sorted(blocked))})."
+        print(f"[~] {msg}", flush=True)
+        return {
+            "status": "SKIPPED",
+            "message": msg,
             "attempts": [],
         }
 
@@ -1741,7 +1851,6 @@ def auto_download_best_match(
             "attempts": [],
         }
 
-    eligible = _reorder_eligible_by_speed(eligible, skip_hosts=blocked)
     attempts: list[dict] = []
     tried_matches = 0
     for rank, match in enumerate(eligible, start=1):
@@ -2056,7 +2165,7 @@ def main() -> int:
     parser.add_argument("--no-download", action="store_true", help="Only search & show HTML results; skip auto-downloading via adult.py")
     parser.add_argument("--download-dir", type=Path, default=Path(__file__).with_name("downloads"), help="Output folder for auto-downloaded video")
     parser.add_argument("-f", "--format", default="bestvideo+bestaudio/best", help="yt-dlp format selector for adult.py")
-    parser.add_argument("--min-download-score", type=float, default=55.0, help="Minimum match score required to auto-download (default: 55.0)")
+    parser.add_argument("--min-download-score", type=float, default=85.0, help="Minimum match score required to auto-download highest-accuracy matches (default: 85.0)")
     parser.add_argument("--max-download-tries", type=int, default=5, help="Max top matches to try downloading if #1 fails (default: 5)")
     parser.add_argument("--download-test", action="store_true", help="Pass --test (10 KB check) to adult.py")
     parser.add_argument("--proxy", default=None, help="Optional proxy URL forwarded to adult.py")
@@ -2278,20 +2387,23 @@ def _run_single_query(args: argparse.Namespace, skip_hosts: set[str], no_open: b
             f"   {rec.get('url', '')}"
         )
 
-    # Record NO_MATCH or LOW_MATCH URLs in unmatched_and_low_score_urls.txt so future runs auto-skip them
+    # Record NO_MATCH or strict-gate-rejected URLs in unmatched_and_low_score_urls.txt so future runs auto-skip them
     if args.url and hasattr(args, "low_match_file") and args.low_match_file:
         top_score = float(matches[0].get("score") or 0.0) if matches else 0.0
         top_conf = str(matches[0].get("confidence") or "NO_MATCH") if matches else "NO_MATCH"
         if not matches:
             append_low_match_url(args.low_match_file, args.url, 0.0, "NO_MATCH", "No matches found across sitemap databases")
-        elif top_score < args.min_download_score or top_conf.upper() == "LOW":
-            append_low_match_url(
-                args.low_match_file,
-                args.url,
-                top_score,
-                top_conf,
-                f"Top match score {top_score:.2f} below threshold {args.min_download_score}",
-            )
+        else:
+            any_strict_ok = any(_passes_strict_match_gate(m, query=query, min_score=args.min_download_score)[0] for m in matches)
+            if not any_strict_ok:
+                _, top_reason = _passes_strict_match_gate(matches[0], query=query, min_score=args.min_download_score)
+                append_low_match_url(
+                    args.low_match_file,
+                    args.url,
+                    top_score,
+                    top_conf,
+                    f"Strict match gate rejected: {top_reason}",
+                )
 
     download_info: dict | None = None
     if not args.no_download and matches:
