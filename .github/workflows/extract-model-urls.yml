@@ -1,0 +1,328 @@
+name: Extract Model Video URLs
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: "Model name(s), comma-separated (auto-matches 'nicole aniston'/'nicoleaniston'/'nicole-aniston')"
+        type: string
+        required: true
+        default: "nicole aniston"
+      source_type:
+        description: "Where to extract URLs from: adultinfo_studios, dailysitemap_sites, or both"
+        type: choice
+        default: adultinfo_studios
+        options:
+          - adultinfo_studios
+          - dailysitemap_sites
+          - both
+      studio:
+        description: "Single studio from dokkarrr/adultinfo (or 'all')"
+        type: choice
+        default: naughtyamerica
+        options:
+          - all
+          - naughtyamerica
+          - brazzers
+          - vixen
+          - bellesa
+          - bellesahouse
+          - nubilefilms
+          - nubilesporn
+          - blacked
+          - blackedraw
+          - tushy
+          - tushyraw
+          - deeper
+          - slayed
+          - milfy
+          - wifey
+          - realitykings
+          - mofos
+          - twistys
+          - babes
+          - digitalplayground
+          - fakehub
+          - sexyhub
+          - teamskeet
+          - momsteachsex
+          - nfbusty
+          - girlsonlyporn
+          - hotcrazymess
+          - thatsitcomshow
+      studios:
+        description: "Optional comma-separated multiple studios or site .json names (overrides dropdown, e.g. naughtyamerica,brazzers or pornhd3x.tv,watchporn.to)"
+        type: string
+        required: false
+        default: ""
+      max_urls:
+        description: "Max URLs to write into onlymodelvideourl.txt (0 = ALL matching URLs)"
+        type: string
+        required: false
+        default: "0"
+      exclude_already_uploaded:
+        description: "Skip URLs already listed in alreadydownloaduploadedurls.txt (default: false = collect ALL)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  extract-model-urls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Extract model-wise video URLs into onlymodelvideourl.txt (no download / no upload)
+        env:
+          MODELS_IN: ${{ inputs.models }}
+          SOURCE_TYPE: ${{ inputs.source_type || 'adultinfo_studios' }}
+          STUDIO_SINGLE: ${{ inputs.studio || 'naughtyamerica' }}
+          STUDIOS_MULTI: ${{ inputs.studios || '' }}
+          MAX_URLS: ${{ inputs.max_urls || '0' }}
+          EXCLUDE_UPLOADED: ${{ inputs.exclude_already_uploaded || 'false' }}
+        run: |
+          python - <<'PY'
+          import json, os, re, sys, urllib.request
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+          from urllib.parse import urlparse
+
+          ALL_STUDIOS = [
+              "naughtyamerica", "brazzers", "vixen", "bellesa", "bellesahouse",
+              "nubilefilms", "nubilesporn", "blacked", "blackedraw", "tushy",
+              "tushyraw", "deeper", "slayed", "milfy", "wifey", "realitykings",
+              "mofos", "twistys", "babes", "digitalplayground", "fakehub",
+              "sexyhub", "teamskeet", "momsteachsex", "nfbusty",
+              "girlsonlyporn", "hotcrazymess", "thatsitcomshow",
+          ]
+
+          ALIAS_MAP = {
+              "naughty america": "naughtyamerica",
+              "na": "naughtyamerica",
+              "brazzer": "brazzers",
+              "vixxen": "vixen",
+              "nubile": "nubilefilms",
+              "nubiles": "nubilesporn",
+              "bellesha": "bellesa",
+              "rk": "realitykings",
+              "dp": "digitalplayground",
+          }
+
+          def norm_name(s: str) -> str:
+              k = s.strip().lower().removesuffix(".json")
+              return ALIAS_MAP.get(k, k)
+
+          def compile_model_matchers(raw: str) -> list[tuple[str, str]]:
+              out = []
+              for part in (raw or "").split(","):
+                  s = part.strip()
+                  if not s:
+                      continue
+                  tok = re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+                  comp = re.sub(r"[^a-z0-9]+", "", s.lower())
+                  if tok or comp:
+                      out.append((tok, comp))
+              return out
+
+          def item_matches_models(it: dict, matchers: list[tuple[str, str]]) -> bool:
+              if not matchers:
+                  return True
+              u = str(it.get("url") or "")
+              t = str(it.get("title") or "")
+              rm = it.get("models") or ""
+              mlist = [str(x).strip() for x in rm if str(x).strip()] if isinstance(rm, list) else [x.strip() for x in str(rm).split(",") if x.strip()]
+              mcomps = {re.sub(r"[^a-z0-9]+", "", x.lower()) for x in mlist}
+              path = urlparse(u).path or ""
+              hay_w = " " + re.sub(r"[^a-z0-9]+", " ", f"{t} {path} {' '.join(mlist)}".lower()).strip() + " "
+              hay_c = re.sub(r"[^a-z0-9]+", "", f"{t} {path}".lower())
+              for tok, comp in matchers:
+                  if comp and comp in mcomps:
+                      return True
+                  if tok and f" {tok} " in hay_w:
+                      return True
+                  if len(comp) >= 6 and comp in hay_c:
+                      return True
+              return False
+
+          models_raw = os.environ.get("MODELS_IN", "").strip()
+          matchers = compile_model_matchers(models_raw)
+          if not matchers:
+              print("[err] Please provide at least one model name in 'models'.", file=sys.stderr)
+              sys.exit(1)
+
+          source_type = os.environ.get("SOURCE_TYPE", "adultinfo_studios").strip().lower()
+          multi_raw = os.environ.get("STUDIOS_MULTI", "").strip()
+          single_raw = os.environ.get("STUDIO_SINGLE", "naughtyamerica").strip()
+          max_raw = os.environ.get("MAX_URLS", "0").strip()
+          max_urls = int(max_raw) if max_raw.isdigit() else 0
+          exclude_uploaded = os.environ.get("EXCLUDE_UPLOADED", "false").lower() == "true"
+
+          done_urls: set[str] = set()
+          if exclude_uploaded and Path("alreadydownloaduploadedurls.txt").is_file():
+              done_urls = {
+                  l.strip()
+                  for l in Path("alreadydownloaduploadedurls.txt").read_text(encoding="utf-8", errors="ignore").splitlines()
+                  if l.strip() and not l.strip().startswith("#")
+              }
+
+          if multi_raw:
+              sel_list = [norm_name(x) for x in multi_raw.split(",") if x.strip()]
+          else:
+              sel_list = [norm_name(single_raw)]
+
+          found_urls: list[str] = []
+          seen: set[str] = set(done_urls)
+          counts_by_src: list[tuple[str, int]] = []
+
+          def add_url(u: str) -> bool:
+              if not u or u in seen:
+                  return False
+              seen.add(u)
+              found_urls.append(u)
+              return True
+
+          # 1. Extract from dokkarrr/adultinfo studio .json files
+          if source_type in ("adultinfo_studios", "both"):
+              studios = ALL_STUDIOS if "all" in sel_list else [s for s in sel_list if s in ALL_STUDIOS]
+              if not studios and source_type == "adultinfo_studios":
+                  studios = sel_list
+
+              def parse_adultinfo(raw_text: str) -> list[dict]:
+                  items: list[dict] = []
+                  cur: dict = {}
+                  def _flush():
+                      nonlocal cur
+                      if cur.get("url"):
+                          items.append(cur)
+                      cur = {}
+                  def _hook(pairs):
+                      for k, v in pairs:
+                          kl = str(k).strip().lower()
+                          val = str(v).strip() if v is not None else ""
+                          if kl.startswith("video no of this page"):
+                              _flush()
+                          elif kl in ("video url", "url") and val.startswith(("http://", "https://")):
+                              if cur.get("url"):
+                                  _flush()
+                              cur["url"] = val
+                          elif kl.startswith("video title"):
+                              parts = [p.strip() for p in val.split("|")]
+                              if len(parts) >= 1 and parts[0]:
+                                  cur["title"] = parts[0]
+                              if len(parts) >= 2 and parts[1]:
+                                  cur["models"] = parts[1]
+                      _flush()
+                      return {}
+                  try:
+                      json.loads(raw_text, object_pairs_hook=_hook)
+                  except Exception:
+                      pass
+                  return items
+
+              def fetch_studio(st: str) -> tuple[str, list[dict]]:
+                  raw_url = f"https://raw.githubusercontent.com/dokkarrr/adultinfo/main/{st}.json"
+                  try:
+                      req = urllib.request.Request(raw_url, headers={"User-Agent": "Mozilla/5.0"})
+                      txt = urllib.request.urlopen(req, timeout=45).read().decode("utf-8", errors="replace")
+                      return st, parse_adultinfo(txt)
+                  except Exception as exc:
+                      print(f"[warn] Could not fetch {raw_url}: {exc}", flush=True)
+                      return st, []
+
+              if studios:
+                  with ThreadPoolExecutor(max_workers=min(8, len(studios))) as pool:
+                      for st, items in pool.map(fetch_studio, studios):
+                          added = 0
+                          for it in items:
+                              if max_urls > 0 and len(found_urls) >= max_urls:
+                                  break
+                              if item_matches_models(it, matchers) and add_url(str(it["url"]).strip()):
+                                  added += 1
+                          if added:
+                              counts_by_src.append((f"adultinfo/{st}.json", added))
+                          print(f"[+] adultinfo/{st}.json: scanned {len(items):,}, matched {added:,}", flush=True)
+
+          # 2. Extract from dailysitemap/*.json files
+          if source_type in ("dailysitemap_sites", "both") and (max_urls == 0 or len(found_urls) < max_urls):
+              daily_dir = Path("dailysitemap")
+              if daily_dir.is_dir():
+                  skip_names = {"model.json"}
+                  json_files = [p for p in sorted(daily_dir.glob("*.json")) if p.name.lower() not in skip_names]
+                  if "all" not in sel_list:
+                      wanted = [s.split(".")[0] for s in sel_list]
+                      filtered_jf = []
+                      for jf in json_files:
+                          stem = jf.stem.lower()
+                          if any(stem == s or stem == w or re.fullmatch(rf"{re.escape(w)}\d+", stem) or stem.startswith(f"{w}_") for s, w in zip(sel_list, wanted)):
+                              filtered_jf.append(jf)
+                      json_files = filtered_jf
+
+                  for jf in json_files:
+                      if max_urls > 0 and len(found_urls) >= max_urls:
+                          break
+                      added = 0
+                      scanned = 0
+                      with jf.open("r", encoding="utf-8", errors="replace") as fh:
+                          for line in fh:
+                              if "{" not in line:
+                                  continue
+                              scanned += 1
+                              # Fast lowercase pre-filter before json.loads
+                              low_line = line.lower()
+                              if not any((tok.split()[0] in low_line) or (comp in low_line) for tok, comp in matchers):
+                                  continue
+                              try:
+                                  rec = json.loads(line.strip().rstrip(","))
+                              except Exception:
+                                  continue
+                              if item_matches_models(rec, matchers) and add_url(str(rec.get("url") or "").strip()):
+                                  added += 1
+                                  if max_urls > 0 and len(found_urls) >= max_urls:
+                                      break
+                      if added:
+                          counts_by_src.append((f"dailysitemap/{jf.name}", added))
+                      print(f"[+] dailysitemap/{jf.name}: scanned {scanned:,}, matched {added:,}", flush=True)
+
+          out_path = Path("onlymodelvideourl.txt")
+          header = [
+              f"# Model Video URLs: {models_raw}",
+              f"# Source: {source_type} | Selection: {multi_raw or single_raw} | Total URLs: {len(found_urls)}",
+          ]
+          out_path.write_text("\n".join(header + found_urls) + "\n", encoding="utf-8")
+          print(f"\n[DONE] Wrote {len(found_urls):,} URL(s) to {out_path}", flush=True)
+
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as sf:
+                  sf.write(f"## Extracted Model Video URLs (`onlymodelvideourl.txt`)\n\n")
+                  sf.write(f"- **Models:** `{models_raw}`\n")
+                  sf.write(f"- **Total URLs Extracted:** **{len(found_urls):,}**\n")
+                  sf.write(f"- **File:** https://github.com/dokkarrr/githubautoadult/blob/main/onlymodelvideourl.txt\n\n")
+                  if counts_by_src:
+                      sf.write("| Source | Matched URLs |\n|---|---:|\n")
+                      for src, cnt in counts_by_src:
+                          sf.write(f"| `{src}` | {cnt:,} |\n")
+          PY
+
+      - name: Commit and push onlymodelvideourl.txt
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f onlymodelvideourl.txt
+          if ! git diff --cached --quiet; then
+            git commit -m "Extract model video URLs (${{ inputs.models }}) into onlymodelvideourl.txt [skip ci]"
+            git pull --rebase origin main || true
+            git push origin HEAD:main
+          else
+            echo "No changes to onlymodelvideourl.txt"
+          fi
