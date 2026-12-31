@@ -141,6 +141,28 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Pull voedatabase.json from private repo (if VOE_DB_TOKEN set)
+        env:
+          VOE_DB_TOKEN: ${{ secrets.VOE_DB_TOKEN }}
+        run: |
+          if [ -n "$VOE_DB_TOKEN" ]; then
+            python - <<'PY'
+          import base64, json, os, urllib.request
+          from pathlib import Path
+          tok = os.environ["VOE_DB_TOKEN"]
+          req = urllib.request.Request(
+              "https://api.github.com/repos/dokkarrr/voedatabase-private/contents/voedatabase.json?ref=main",
+              headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json", "User-Agent": "githubautoadult"},
+          )
+          try:
+              data = json.loads(urllib.request.urlopen(req, timeout=20).read().decode("utf-8"))
+              Path("voedatabase.json").write_bytes(base64.b64decode(data["content"]))
+              print("[voe-db] Pulled voedatabase.json from private repo dokkarrr/voedatabase-private")
+          except Exception as exc:
+              print(f"[voe-db] Could not pull private voedatabase.json (will create on push): {exc}")
+          PY
+          fi
+
       - name: Fetch selected studio JSON(s) from dokkarrr/adultinfo & download/upload to VOE
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -296,12 +318,43 @@ jobs:
           REPORT_RUN_LABEL: "Run #${{ github.run_number }} (${{ inputs.studios || inputs.studio }})"
         run: python generate_report.py
 
+      - name: Push voedatabase.json to private repo (if VOE_DB_TOKEN set)
+        if: always()
+        env:
+          VOE_DB_TOKEN: ${{ secrets.VOE_DB_TOKEN }}
+        run: |
+          if [ -n "$VOE_DB_TOKEN" ] && [ -f voedatabase.json ]; then
+            python - <<'PY'
+          import base64, json, os, urllib.request
+          from pathlib import Path
+          tok = os.environ["VOE_DB_TOKEN"]
+          api_url = "https://api.github.com/repos/dokkarrr/voedatabase-private/contents/voedatabase.json"
+          hdrs = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json", "User-Agent": "githubautoadult", "Content-Type": "application/json"}
+          sha = None
+          try:
+              cur = json.loads(urllib.request.urlopen(urllib.request.Request(api_url + "?ref=main", headers=hdrs), timeout=20).read().decode("utf-8"))
+              sha = cur.get("sha")
+          except Exception:
+              pass
+          payload = {
+              "message": "Update private voedatabase.json from workflow run",
+              "branch": "main",
+              "content": base64.b64encode(Path("voedatabase.json").read_bytes()).decode("ascii"),
+          }
+          if sha:
+              payload["sha"] = sha
+          req = urllib.request.Request(api_url, data=json.dumps(payload).encode("utf-8"), headers=hdrs, method="PUT")
+          urllib.request.urlopen(req, timeout=25)
+          print("[voe-db] Pushed voedatabase.json to private repo dokkarrr/voedatabase-private")
+          PY
+          fi
+
       - name: Save tracking files & GitHub Pages report back to repo
         if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for f in completed_voe_uploaded_urls.txt failed_download_and_upload_errors.txt unmatched_and_low_score_urls.txt server_download_speed_ranking.txt daily_stream_download_speed_log.txt current_run_report.json voedatabase.json report.html docs/index.html docs/report.html video_finder_results*.html; do
+          for f in completed_voe_uploaded_urls.txt failed_download_and_upload_errors.txt unmatched_and_low_score_urls.txt server_download_speed_ranking.txt daily_stream_download_speed_log.txt current_run_report.json report.html docs/index.html docs/report.html video_finder_results*.html; do
             if [ -f "$f" ]; then
               git add -f "$f"
             fi
