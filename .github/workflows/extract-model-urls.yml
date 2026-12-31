@@ -77,6 +77,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Checkout dokkarrr/adultinfo studio JSONs (fast local read, avoids raw.githubusercontent DNS errors)
+        if: ${{ inputs.source_type != 'dailysitemap_sites' }}
+        uses: actions/checkout@v4
+        with:
+          repository: dokkarrr/adultinfo
+          path: _adultinfo
+          fetch-depth: 1
+
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
@@ -230,14 +238,22 @@ jobs:
                   return items
 
               def fetch_studio(st: str) -> tuple[str, list[dict]]:
+                  local_p = Path(f"_adultinfo/{st}.json")
+                  if local_p.is_file():
+                      return st, parse_adultinfo(local_p.read_text(encoding="utf-8", errors="replace"))
                   raw_url = f"https://raw.githubusercontent.com/dokkarrr/adultinfo/main/{st}.json"
-                  try:
-                      req = urllib.request.Request(raw_url, headers={"User-Agent": "Mozilla/5.0"})
-                      txt = urllib.request.urlopen(req, timeout=45).read().decode("utf-8", errors="replace")
-                      return st, parse_adultinfo(txt)
-                  except Exception as exc:
-                      print(f"[warn] Could not fetch {raw_url}: {exc}", flush=True)
-                      return st, []
+                  last_exc = None
+                  for attempt in range(4):
+                      try:
+                          req = urllib.request.Request(raw_url, headers={"User-Agent": "Mozilla/5.0"})
+                          txt = urllib.request.urlopen(req, timeout=45).read().decode("utf-8", errors="replace")
+                          return st, parse_adultinfo(txt)
+                      except Exception as exc:
+                          last_exc = exc
+                          import time as _t
+                          _t.sleep(2 * (attempt + 1))
+                  print(f"[warn] Could not fetch {raw_url}: {last_exc}", flush=True)
+                  return st, []
 
               if studios:
                   with ThreadPoolExecutor(max_workers=min(8, len(studios))) as pool:
