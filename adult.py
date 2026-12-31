@@ -588,6 +588,18 @@ class XXVideossIE(InfoExtractor):
         title = self._og_search_title(webpage, default=None) or self._html_extract_title(webpage) or video_id
 
         iframes = list(dict.fromkeys(re.findall(r'<iframe[^>]+src=["\']([^"\']+)["\']', webpage, re.I)))
+        # Prefer fast API/HLS/VOE embeds over slower or Turnstile-gated hosts
+        def _xxv_rank(u: str) -> int:
+            ul = u.lower()
+            if any(h in ul for h in ("pornflicks", "ogbnequ", "vidara")):
+                return 0
+            if any(h in ul for h in ("voe", "streamtape", "filemoon", "lulustream", "streamwish")):
+                return 1
+            if any(h in ul for h in ("my3cloud", "playmogo", "dood")):
+                return 3
+            return 2
+
+        iframes.sort(key=_xxv_rank)
         formats = []
         for emb in iframes:
             if not emb.startswith("http"):
@@ -605,19 +617,58 @@ class XXVideossIE(InfoExtractor):
 
                 emb_origin = f"{urlparse(efu).scheme}://{urlparse(efu).netloc}/"
 
+                # 0. Vidara / PornFlicks /api/stream JSON API (e.g. stream.pornflicks.tv -> ogbnequ.com/e/<filecode>)
+                if "/api/stream" in emb_html or "streaming_url" in emb_html:
+                    fcode = urlparse(efu).path.rstrip("/").split("/")[-1]
+                    if fcode:
+                        api_url = urljoin(emb_origin, "/api/stream")
+                        ast, adata = _cffi_or_requests_post_json(
+                            api_url,
+                            {"filecode": fcode, "device": "desktop", "codecs": ["h264", "vp9", "av1"]},
+                            headers={
+                                "Referer": efu,
+                                "Origin": emb_origin.rstrip("/"),
+                                "Content-Type": "application/json",
+                            },
+                            timeout=20,
+                        )
+                        surl = str((adata or {}).get("streaming_url") or "").strip()
+                        if ast == 200 and surl.startswith("http"):
+                            vhdrs = {
+                                "User-Agent": BROWSER_UA,
+                                "Referer": emb_origin,
+                                "Origin": emb_origin.rstrip("/"),
+                            }
+                            m3u8_fmts = self._extract_m3u8_formats(
+                                surl, fcode, ext="mp4", m3u8_id="vidara-hls", headers=vhdrs, fatal=False,
+                            )
+                            for mf in m3u8_fmts:
+                                mf.setdefault("http_headers", {}).update(vhdrs)
+                            if m3u8_fmts:
+                                formats.extend(m3u8_fmts)
+                            else:
+                                formats.append({
+                                    "url": surl,
+                                    "format_id": "vidara-hls",
+                                    "ext": "mp4",
+                                    "protocol": "m3u8_native",
+                                    "http_headers": vhdrs,
+                                })
+
                 # 1. VOE obfuscated JSON blob
-                m_vj = re.search(r'<script[^>]+type=["\']application/json["\'][^>]*>(.*?)</script>', emb_html, re.I | re.S)
-                if m_vj:
-                    try:
-                        arr = json.loads(m_vj.group(1).strip())
-                        if isinstance(arr, list) and arr and isinstance(arr[0], str):
-                            vd = VoeIE._decode_voe_blob(arr[0])
-                            if isinstance(vd.get("direct_access_url"), str) and vd["direct_access_url"].startswith("http"):
-                                formats.append({"url": vd["direct_access_url"], "format_id": "voe-mp4", "ext": "mp4", "http_headers": {"User-Agent": BROWSER_UA, "Referer": emb_origin}})
-                            if isinstance(vd.get("source"), str) and vd["source"].startswith("http"):
-                                formats.append({"url": vd["source"], "format_id": "voe-hls", "ext": "mp4", "protocol": "m3u8_native", "http_headers": {"User-Agent": BROWSER_UA, "Referer": emb_origin}})
-                    except Exception:
-                        pass
+                if not formats:
+                    m_vj = re.search(r'<script[^>]+type=["\']application/json["\'][^>]*>(.*?)</script>', emb_html, re.I | re.S)
+                    if m_vj:
+                        try:
+                            arr = json.loads(m_vj.group(1).strip())
+                            if isinstance(arr, list) and arr and isinstance(arr[0], str):
+                                vd = VoeIE._decode_voe_blob(arr[0])
+                                if isinstance(vd.get("direct_access_url"), str) and vd["direct_access_url"].startswith("http"):
+                                    formats.append({"url": vd["direct_access_url"], "format_id": "voe-mp4", "ext": "mp4", "http_headers": {"User-Agent": BROWSER_UA, "Referer": emb_origin}})
+                                if isinstance(vd.get("source"), str) and vd["source"].startswith("http"):
+                                    formats.append({"url": vd["source"], "format_id": "voe-hls", "ext": "mp4", "protocol": "m3u8_native", "http_headers": {"User-Agent": BROWSER_UA, "Referer": emb_origin}})
+                        except Exception:
+                            pass
 
                 # 2. DoodStream / my3cloud /pass_md5/ resolver
                 if not formats:
@@ -1037,6 +1088,33 @@ def _cffi_or_requests_get(url: str, headers: dict[str, str] | None = None, timeo
     return st, fu, tx
 
 
+def _cffi_or_requests_post_json(
+    url: str, payload: dict, headers: dict | None = None, timeout: int = 20
+) -> tuple[int, dict]:
+    """POST JSON with curl_cffi Chrome TLS impersonation (fallback to requests)."""
+    try:
+        from curl_cffi import requests as cffi_req
+        cffi_hdrs = {k: v for k, v in (headers or {}).items() if k.lower() != "user-agent"}
+        cffi_hdrs.setdefault("Accept-Language", "en-US,en;q=0.9")
+        for imp in ("chrome", "chrome124"):
+            try:
+                cr = cffi_req.post(url, headers=cffi_hdrs, json=payload, impersonate=imp, timeout=timeout)
+                if cr.status_code == 200:
+                    return cr.status_code, cr.json()
+            except Exception:
+                continue
+    except Exception:
+        pass
+    try:
+        hdrs = {"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9", **(headers or {})}
+        r = requests.post(url, headers=hdrs, json=payload, timeout=timeout)
+        if r.status_code == 200:
+            return r.status_code, r.json()
+        return r.status_code, {}
+    except Exception:
+        return 0, {}
+
+
 class EpornerFastIE(InfoExtractor):
     """Reliable Eporner extractor via /embed/<vid>/ -> base36 hash -> /xhr/video/<vid> JSON API."""
 
@@ -1413,9 +1491,16 @@ def _build_aiohttp_chunk_plan(total_size: int, chunk_mb: float, keep_alive: bool
 
 def _select_auto_chunk_mb(cdn_url: str, keep_alive: bool) -> float:
     low = (cdn_url or "").lower()
-    # Only zload.cc (watchporn.to) lacks a burst buffer -> keep 3 MiB burst chunks for fpo.xxx & other KVS remote_control.php CDNs!
+    # Only zload.cc (watchporn.to) lacks a burst buffer -> keep burst chunks for fpo.xxx & other KVS CDNs!
     if not keep_alive or "zload.cc" in low:
         return 64.0
+    # videos*.fpo.xxx bursts ~512 KiB per Range request before throttling (~128 KiB/s):
+    # 0.5 MiB chunks keep 100% of every request inside the fast burst window!
+    if ".fpo.xxx" in low:
+        return 0.5
+    # pcdn.cdntrex.com (porntrex.com): 1.5 MiB chunks reduce tail stragglers on 100-200 MiB files
+    if "cdntrex.com" in low:
+        return 1.5
     m_la = re.search(r"[?&]la=(\d+)", cdn_url)
     if m_la:
         return round(max(0.75, min(3.0, (int(m_la.group(1)) - 128) / 1024.0)), 2)
