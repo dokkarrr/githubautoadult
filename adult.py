@@ -1672,6 +1672,8 @@ def _aiohttp_range_download(
             final_low = final_url.lower()
             if "zload.cc" in final_low:
                 conns = max(1, min(5, cap))
+            elif "youjizz.com" in final_low:
+                conns = max(1, min(16, cap))
             elif not keep_alive:
                 conns = max(1, min(8, cap))
             else:
