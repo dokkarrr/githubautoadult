@@ -123,7 +123,7 @@ jobs:
       - name: Install lightweight dependencies (no ffmpeg / no video download)
         run: |
           python -m pip install --upgrade pip -q
-          pip install -q Pillow requests yt-dlp curl_cffi
+          pip install -q Pillow requests
 
       - name: Run Batch-50 Match-Only Audit & Sync to Private Repo (No HTML / No Download / No Upload)
         env:
@@ -148,6 +148,7 @@ jobs:
             --max-urls "$MAX_URLS"
             --batch-size 50
             --min-score "$MIN_SCORE"
+            --no-stream-check
           )
           if [ "$SKIP_UPLOADED" = "true" ]; then
             ARGS+=(--skip-uploaded)
