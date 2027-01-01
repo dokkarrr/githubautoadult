@@ -1221,8 +1221,52 @@ def write_match_report(
         encoding="utf-8",
     )
 
-    meta_json = json.dumps(meta, ensure_ascii=False).replace("</", "<\\/")
-    items_json = json.dumps(items, ensure_ascii=False).replace("</", "<\\/")
+    meta_json = json.dumps(meta, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    light_items = []
+    for it in items:
+        best = it.get("best_match")
+        cands = []
+        for c in (it.get("candidates") or [])[:5]:
+            cands.append({
+                "rank": c.get("rank"),
+                "score": c.get("score"),
+                "confidence": c.get("confidence"),
+                "strict_ok": c.get("strict_ok"),
+                "strict_reason": c.get("strict_reason"),
+                "source_file": c.get("source_file"),
+                "host": c.get("host"),
+                "title": (c.get("title") or "")[:90],
+                "url": c.get("url"),
+                "upload_date": c.get("upload_date"),
+                "duration": c.get("duration"),
+                "models": (c.get("models") or [])[:4],
+                "thumbnail": c.get("thumbnail"),
+                "selected": c.get("selected"),
+                "pts": c.get("pts"),
+                "cats": c.get("cats"),
+            })
+        light_items.append({
+            "url": it.get("url"),
+            "studio": it.get("studio"),
+            "title": (it.get("title") or "")[:120],
+            "models": (it.get("models") or [])[:6],
+            "date": it.get("date"),
+            "duration": it.get("duration"),
+            "image": it.get("image"),
+            "status": it.get("status"),
+            "confidence": it.get("confidence"),
+            "best_json": it.get("best_json"),
+            "best_site": it.get("best_site"),
+            "best_match": cands[0] if (cands and best and cands[0].get("url") == best.get("url")) else best,
+            "match_url": it.get("match_url"),
+            "matched_jsons": it.get("matched_jsons"),
+            "total_scanned": it.get("total_scanned"),
+            "elapsed_sec": it.get("elapsed_sec"),
+            "unique_candidates": it.get("unique_candidates"),
+            "reason": it.get("reason"),
+            "candidates": cands,
+        })
+    items_json = json.dumps(light_items, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     html_out = (
         HTML_TEMPLATE
         .replace("__AUDIT_META_JSON__", meta_json)
@@ -1242,11 +1286,66 @@ def write_match_report(
 
     matched = sum(1 for x in items if x["status"] == "matched")
     unmatched = len(items) - matched
+    # Write clean lightweight databasematchonly.json & unmatchonly.json
+    matched_rows = []
+    unmatched_rows = []
+    m_sl, u_sl = 0, 0
+    for it in items:
+        best = it.get("best_match") or {}
+        score = round(float(best.get("score") or 0.0), 2)
+        if it.get("status") == "matched":
+            m_sl += 1
+            conf = str(it.get("confidence") or "EXACT").lower()
+            matched_rows.append({
+                "sl_no": m_sl,
+                "total_match_score": score,
+                "status": "exact matched" if conf == "exact" else f"{conf} matched",
+                "main_studio_url": it.get("url") or "",
+                "upload_date": it.get("date") or "",
+                "models_name": it.get("models") or [],
+                "main_thumbnail_url": it.get("image") or "",
+                "third_party_studio_url": it.get("match_url") or best.get("url") or "",
+                "third_party_thumbnail": best.get("thumbnail") or "",
+            })
+        else:
+            u_sl += 1
+            unmatched_rows.append({
+                "sl_no": u_sl,
+                "total_match_score": score,
+                "status": "unmatched",
+                "main_studio_url": it.get("url") or "",
+                "upload_date": it.get("date") or "",
+                "models_name": it.get("models") or [],
+                "main_thumbnail_url": it.get("image") or "",
+                "third_party_studio_url": best.get("url") or "",
+                "third_party_thumbnail": best.get("thumbnail") or "",
+            })
+
+    def _fmt_flat_rows(rows: list[dict]) -> str:
+        j = lambda v: json.dumps(v, ensure_ascii=False)
+        blocks = []
+        for r in rows:
+            blocks.append(
+                "{\n"
+                f'  "sl_no": {j(r["sl_no"])}, "total_match_score": {j(r["total_match_score"])}, "status": {j(r["status"])},\n'
+                f'  "main_studio_url": {j(r["main_studio_url"])},\n'
+                f'  "upload_date": {j(r["upload_date"])}, "models_name": {j(r["models_name"])},\n'
+                f'  "main_thumbnail_url": {j(r["main_thumbnail_url"])},\n'
+                f'  "third_party_studio_url": {j(r["third_party_studio_url"])},\n'
+                f'  "third_party_thumbnail": {j(r["third_party_thumbnail"])}\n'
+                "}"
+            )
+        return "[\n" + ",\n".join(blocks) + "\n]\n" if blocks else "[]\n"
+
+    (root / "databasematchonly.json").write_text(_fmt_flat_rows(matched_rows), encoding="utf-8")
+    (root / "unmatchonly.json").write_text(_fmt_flat_rows(unmatched_rows), encoding="utf-8")
+
     print(
-        f"[match-audit] Generated stunning report: {len(items)} scene(s) "
-        f"(matched={matched}, unmatched={unmatched}) -> docs/match-report.html",
+        f"[match-audit] Generated lightweight report: {len(items)} scene(s) "
+        f"(matched={matched}, unmatched={unmatched}) -> docs/match-report.html ({(docs_dir / 'match-report.html').stat().st_size / 1024:.1f} KiB)",
         flush=True,
     )
+    print(f"[match-audit] Wrote databasematchonly.json ({len(matched_rows)} rows) & unmatchonly.json ({len(unmatched_rows)} rows)", flush=True)
     return len(items), matched, unmatched
 
 
