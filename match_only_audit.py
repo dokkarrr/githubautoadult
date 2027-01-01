@@ -277,6 +277,57 @@ def collect_audit_queries(
     return out, scope_label
 
 
+
+_STREAM_CHECK_CACHE: dict[str, tuple[bool, str]] = {}
+
+
+def verify_third_party_stream_exists(url: str) -> tuple[bool, str]:
+    """Verify a 3rd-party candidate URL has a real, existing playable media stream (no video download)."""
+    u = (url or "").strip()
+    if not u.startswith(("http://", "https://")):
+        return False, "invalid URL"
+    if u in _STREAM_CHECK_CACHE:
+        return _STREAM_CHECK_CACHE[u]
+    try:
+        import adult  # noqa: E402
+        import yt_dlp  # noqa: E402
+        ydl_opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "socket_timeout": 15,
+            "format": "bestvideo+bestaudio/best",
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            for ie_cls in reversed(getattr(adult, "CUSTOM_EXTRACTORS", [])):
+                try:
+                    ie = ie_cls(ydl)
+                    ydl._ies[ie.ie_key()] = ie
+                    ydl._ies_instances[ie.ie_key()] = ie
+                except Exception:
+                    pass
+            if hasattr(ydl, "_ies") and isinstance(ydl._ies, dict):
+                custom_keys = [ie_cls.ie_key() for ie_cls in getattr(adult, "CUSTOM_EXTRACTORS", [])]
+                reordered = {k: ydl._ies[k] for k in custom_keys if k in ydl._ies}
+                for k, v in ydl._ies.items():
+                    if k not in reordered:
+                        reordered[k] = v
+                ydl._ies = reordered
+            info = ydl.extract_info(u, download=False)
+            if isinstance(info, dict):
+                media_u = str(info.get("url") or "")
+                fmts = info.get("formats") or []
+                if media_u.startswith("http") or any(isinstance(f, dict) and str(f.get("url") or "").startswith("http") for f in fmts):
+                    _STREAM_CHECK_CACHE[u] = (True, "stream exists")
+                    return True, "stream exists"
+        _STREAM_CHECK_CACHE[u] = (False, "no playable stream returned")
+        return False, "no playable stream returned"
+    except Exception as exc:
+        msg = str(exc).replace("\n", " ")[:90]
+        _STREAM_CHECK_CACHE[u] = (False, msg)
+        return False, msg
+
+
 def run_batch_match_audit(
     queries: list[tuple[vf.QueryInput, dict]],
     json_dir: Path,
@@ -285,6 +336,7 @@ def run_batch_match_audit(
     strict_min_score: float = 85.0,
     top_k: int = 15,
     fetch_thumbs: bool = True,
+    check_streams: bool = True,
 ) -> tuple[list[dict], dict]:
     """Single-pass parallel multi-query scanner over all selected dailysitemap/*.json files."""
     t0 = time.perf_counter()
@@ -522,7 +574,21 @@ def run_batch_match_audit(
         best_verified = None
         if verified:
             reordered = vf._reorder_eligible_by_speed(verified, skip_hosts=blocked_hosts, min_score=strict_min_score)
-            best_verified = reordered[0] if reordered else verified[0]
+            if check_streams:
+                for cand in reordered:
+                    cand_url = str((cand.get("record") or {}).get("url") or "").strip()
+                    s_ok, s_msg = verify_third_party_stream_exists(cand_url)
+                    cand["stream_exists"] = s_ok
+                    cand["stream_note"] = s_msg
+                    if s_ok:
+                        best_verified = cand
+                        break
+                    cand["strict_ok"] = False
+                    cand["strict_reason"] = f"dead/missing stream ({s_msg})"
+                if best_verified is None and not first_reject:
+                    first_reject = "matched 3rd-party URL(s) have no working media stream"
+            else:
+                best_verified = reordered[0] if reordered else verified[0]
 
         is_matched = best_verified is not None
         best_url = str((best_verified["record"].get("url") if best_verified else "") or "")
@@ -1362,6 +1428,7 @@ def main() -> int:
     ap.add_argument("--top", type=int, default=15, help="Top candidate matches to display per scene")
     ap.add_argument("--skip-uploaded", action="store_true", help="Skip URLs already in completed_voe_uploaded_urls.txt")
     ap.add_argument("--no-thumbs", action="store_true", help="Skip live thumbnail comparison (faster)")
+    ap.add_argument("--no-stream-check", action="store_true", help="Skip live 3rd-party media stream existence check")
     ap.add_argument("--set-as-homepage", action="store_true", help="Also write report to docs/index.html")
     ap.add_argument("--record-unmatched", action="store_true", help="Optionally append unmatched URLs to unmatched_and_low_score_urls.txt")
     ap.add_argument("--dir", type=Path, default=ROOT, help="Repository root directory")
@@ -1389,6 +1456,7 @@ def main() -> int:
         strict_min_score=args.min_score,
         top_k=args.top,
         fetch_thumbs=not args.no_thumbs,
+        check_streams=not args.no_stream_check,
     )
 
     if args.record_unmatched:
