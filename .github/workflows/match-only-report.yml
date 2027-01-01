@@ -1,10 +1,10 @@
-name: Match-Only Audit & Report (No Download/Upload)
+name: Match-Only Audit (Private JSON Only)
 
 on:
   workflow_dispatch:
     inputs:
       studio:
-        description: "Input source: 'queue' = mainstudioinputfile/input_studio_urls_queue.txt (default), a single studio, or 'all' (28 studios)"
+        description: "Input source: 'queue' = input_studio_urls_queue.txt (default), a single studio, or 'all' (28 studios)"
         type: choice
         default: queue
         options:
@@ -79,7 +79,7 @@ on:
         required: false
         default: ""
       max_urls:
-        description: "Max studio scenes to audit (default: 30; 0 = up to 500)"
+        description: "Max studio scenes to audit (default: 30; 0 = up to 5000)"
         type: string
         required: false
         default: "30"
@@ -92,13 +92,9 @@ on:
         description: "Skip URLs already in completed_voe_uploaded_urls.txt (uncheck to audit all scenes)"
         type: boolean
         default: true
-      set_as_homepage:
-        description: "Also publish this Match-Only report to https://dokkarrr.github.io/githubautoadult/ homepage"
-        type: boolean
-        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: match-only-audit-report
@@ -107,7 +103,7 @@ concurrency:
 jobs:
   match-only-audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 350
 
     steps:
       - name: Checkout repository
@@ -131,8 +127,9 @@ jobs:
           python -m pip install --upgrade pip -q
           pip install -q Pillow requests yt-dlp curl_cffi
 
-      - name: Run Match-Only Audit & Generate Stunning HTML Report (No Download / No Upload)
+      - name: Run Batch-50 Match-Only Audit & Sync to Private Repo (No HTML / No Download / No Upload)
         env:
+          VOE_DB_TOKEN: ${{ secrets.VOE_DB_TOKEN }}
           STUDIO_SINGLE: ${{ inputs.studio || 'queue' }}
           STUDIOS_MULTI: ${{ inputs.studios || '' }}
           CUSTOM_URLS: ${{ inputs.urls || '' }}
@@ -142,7 +139,6 @@ jobs:
           MAX_URLS: ${{ inputs.max_urls || '30' }}
           MIN_SCORE: ${{ inputs.min_score || '85.0' }}
           SKIP_UPLOADED: ${{ inputs.skip_already_uploaded }}
-          SET_HOMEPAGE: ${{ inputs.set_as_homepage }}
         run: |
           ARGS=(
             --studio "$STUDIO_SINGLE"
@@ -152,108 +148,20 @@ jobs:
             --match-site "$MATCH_SITE"
             --match-sites "$MATCH_SITES"
             --max-urls "$MAX_URLS"
+            --batch-size 50
             --min-score "$MIN_SCORE"
           )
           if [ "$SKIP_UPLOADED" = "true" ]; then
             ARGS+=(--skip-uploaded)
           fi
-          if [ "$SET_HOMEPAGE" = "true" ]; then
-            ARGS+=(--set-as-homepage)
-          fi
           python match_only_audit.py "${ARGS[@]}"
 
-      - name: Save databasematchonly.json & unmatchonly.json to private repo (dokkarrr/voedatabase-private)
-        env:
-          VOE_DB_TOKEN: ${{ secrets.VOE_DB_TOKEN }}
-        run: |
-          if [ -z "$VOE_DB_TOKEN" ]; then
-            echo "[warn] VOE_DB_TOKEN secret is not set; skipping private repo upload."
-            exit 0
-          fi
-          python - <<'PY'
-          import base64, json, os, urllib.request
-          from pathlib import Path
-
-          tok = os.environ["VOE_DB_TOKEN"]
-          hdrs = {
-              "Authorization": f"Bearer {tok}",
-              "Accept": "application/vnd.github+json",
-              "User-Agent": "githubautoadult",
-              "Content-Type": "application/json",
-          }
-          for fname in ("databasematchonly.json", "unmatchonly.json"):
-              p = Path(fname)
-              if not p.is_file():
-                  continue
-              api_url = f"https://api.github.com/repos/dokkarrr/voedatabase-private/contents/{fname}"
-              sha = None
-              try:
-                  cur = json.loads(urllib.request.urlopen(urllib.request.Request(api_url + "?ref=main", headers=hdrs), timeout=20).read().decode("utf-8"))
-                  sha = cur.get("sha")
-              except Exception:
-                  pass
-              payload = {
-                  "message": f"Update {fname} from match-only-report.yml",
-                  "branch": "main",
-                  "content": base64.b64encode(p.read_bytes()).decode("ascii"),
-              }
-              if sha:
-                  payload["sha"] = sha
-              req = urllib.request.Request(api_url, data=json.dumps(payload).encode("utf-8"), headers=hdrs, method="PUT")
-              urllib.request.urlopen(req, timeout=30)
-              print(f"[private-db] Saved {fname} -> dokkarrr/voedatabase-private/{fname}")
-          PY
-
-      - name: Publish Match-Only GitHub Pages Report
-        env:
-          SET_HOMEPAGE: ${{ inputs.set_as_homepage }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          FILES=(match_only_report.json match_report.html docs/match-report.html docs/.nojekyll)
-          if [ "$SET_HOMEPAGE" = "true" ] && [ -f docs/index.html ]; then
-            FILES+=(docs/index.html)
-          fi
-          for f in "${FILES[@]}"; do
-            if [ -e "$f" ]; then
-              git add -f "$f"
-            fi
-          done
-          if ! git diff --cached --quiet; then
-            git commit -m "Update Match-Only Audit Report [skip ci]"
-            git pull --rebase --autostash -X theirs origin main || {
-              git rebase --abort || true
-              git fetch origin main
-              git merge -X ours origin/main --no-edit || true
-            }
-            git push origin HEAD:main
-          fi
-
-      - name: Print Live GitHub Pages Match-Only Report URL
+      - name: Summary (Private JSON Repo)
         if: always()
         run: |
-          echo ""
-          echo "================================================================================"
-          echo "  LIVE MATCH-ONLY AUDIT REPORT (NO DOWNLOAD / NO UPLOAD)"
-          echo "  Match-Only Report: https://dokkarrr.github.io/githubautoadult/match-report.html"
-          echo "  Dashboard Home:    https://dokkarrr.github.io/githubautoadult/"
-          echo "================================================================================"
           {
-            echo "## Live Match-Only Audit Report (No Download / No Upload)"
+            echo "## Match-Only Audit (Private JSON Only)"
             echo ""
-            echo "- **Match-Only Report Page:** https://dokkarrr.github.io/githubautoadult/match-report.html"
-            echo "- **Dashboard Home:** https://dokkarrr.github.io/githubautoadult/"
-            if [ -f match_only_report.json ]; then
-              python - <<'PY'
-          import json
-          d = json.loads(open("match_only_report.json", encoding="utf-8").read())
-          meta = d.get("meta") or {}
-          items = d.get("items") or []
-          m = sum(1 for x in items if x.get("status") == "matched")
-          u = len(items) - m
-          rate = (m / len(items) * 100.0) if items else 0.0
-          print(f"- **Scope:** `{meta.get('scope', '')}` vs `{meta.get('db_scope', '')}`")
-          print(f"- **Result:** **{len(items)}** scene(s) audited in **{meta.get('elapsed_sec', 0)}s** — **{m} MATCHED ({rate:.1f}%)**, **{u} UNMATCHED**")
-          PY
-            fi
+            echo "- **Matched DB:** https://github.com/dokkarrr/voedatabase-private/blob/main/databasematchonly.json"
+            echo "- **Unmatched DB:** https://github.com/dokkarrr/voedatabase-private/blob/main/unmatchonly.json"
           } >> "$GITHUB_STEP_SUMMARY"
