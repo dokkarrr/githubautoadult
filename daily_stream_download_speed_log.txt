@@ -1,7 +1,7 @@
 # Download Speed by Server (sorted high to low by average MiB/s)
 # Format: rank | server | avg_speed | best_speed | last_speed | downloads
-1 | pornhd3x.tv | 92.50 MiB/s | best: 132.96 MiB/s | last: 105.70 MiB/s | downloads: 119
-2 | 4kporno.xxx | 68.72 MiB/s | best: 204.43 MiB/s | last: 121.72 MiB/s | downloads: 18
+1 | pornhd3x.tv | 92.29 MiB/s | best: 132.96 MiB/s | last: 85.66 MiB/s | downloads: 122
+2 | 4kporno.xxx | 65.43 MiB/s | best: 204.43 MiB/s | last: 6.16 MiB/s | downloads: 19
 3 | xmegadrive.com | 41.10 MiB/s | best: 41.10 MiB/s | last: 41.10 MiB/s | downloads: 1
 4 | porntrex.com | 13.20 MiB/s | best: 15.98 MiB/s | last: 11.65 MiB/s | downloads: 3
 5 | xxvideoss.org | 12.58 MiB/s | best: 21.45 MiB/s | last: 21.45 MiB/s | downloads: 2
@@ -156,3 +156,7 @@
 2026-12-31 22:54 UTC | porntrex.com | 11.65 MiB/s | 3971.6 MiB in 341.0s | Cubbi Bombshell ｜ Porntrex.com best HD a. [3285032].mp4 | https://www.porntrex.com/video/3285032/cubbi-bombshell
 2027-01-01 05:55 UTC | 4kporno.xxx | 121.72 MiB/s | 867.0 MiB in 7.1s | [Naughty Office] - Sexy Blonde Lo Lacey .mp4 | https://www.4kporno.xxx/videos/93817687/sexy-blonde-lo-lacey-will-do-anything-to-keep-her-job/
 2027-01-01 05:56 UTC | pornhd3x.tv | 105.70 MiB/s | 727.0 MiB in 6.9s | My Friend's Hot Mom ⧸ Naughtyamerica Sum.mp4 | https://www9.pornhd3x.tv/movies/my-friend-s-hot-mom-naughtyamerica-summer-stevens-is-willing-to-share-her-cooking-secrets-in-exchange-for-some-hard-cock-27-7-2026
+2027-01-01 05:57 UTC | pornhd3x.tv | 80.09 MiB/s | 987.0 MiB in 12.3s | Naughty Office ⧸ Naughtyamerica Sexy Sal.mp4 | https://www9.pornhd3x.tv/movies/naughty-office-naughtyamerica-sexy-saleswoman-sarah-jessie-has-some-fun-in-the-back-office-26-7-2026
+2027-01-01 06:00 UTC | 4kporno.xxx | 6.16 MiB/s | 645.7 MiB in 104.8s | [My Wife's Hot Friend] - Hot Redhead Dan.mp4 | https://www.4kporno.xxx/videos/93817685/hot-redhead-dani-jensen-takes-her-friends-husbands-huge-cock-in-her-tight-pussy/
+2027-01-01 06:01 UTC | pornhd3x.tv | 84.73 MiB/s | 969.7 MiB in 11.4s | My Sister's Hot Friend ⧸ Naughtyamerica .mp4 | https://www9.pornhd3x.tv/movies/my-sister-s-hot-friend-naughtyamerica-hot-blonde-charlie-forde-wants-her-friend-s-brother-for-a-sexy-photo-shoot-25-7-2026
+2027-01-01 06:02 UTC | pornhd3x.tv | 85.66 MiB/s | 1146.3 MiB in 13.4s | Thundercock ⧸ Naughtyamerica Hot Redhead.mp4 | https://www9.pornhd3x.tv/movies/thundercock-naughtyamerica-hot-redhead-madison-morgan-fucks-and-sucks-her-husband-s-friend-s-thundercock-23-7-2026
