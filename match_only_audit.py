@@ -338,7 +338,7 @@ def run_batch_match_audit(
     strict_min_score: float = 85.0,
     top_k: int = 15,
     fetch_thumbs: bool = True,
-    check_streams: bool = True,
+    check_streams: bool = False,
 ) -> tuple[list[dict], dict]:
     """Single-pass parallel multi-query scanner over all selected dailysitemap/*.json files."""
     t0 = time.perf_counter()
@@ -1594,7 +1594,7 @@ def main() -> int:
             strict_min_score=args.min_score,
             top_k=args.top,
             fetch_thumbs=not args.no_thumbs,
-            check_streams=not args.no_stream_check,
+            check_streams=False,
         )
         all_items.extend(b_items)
         t_cnt, m_cnt, u_cnt = write_match_json_only(all_items, root=args.dir)
