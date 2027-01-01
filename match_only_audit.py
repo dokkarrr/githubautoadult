@@ -389,7 +389,8 @@ def run_batch_match_audit(
             "q_date": q_date,
         })
 
-    all_bterms = list(term_to_qidxs.keys())
+    all_bterms = sorted(term_to_qidxs.keys(), key=len, reverse=True)
+    combined_rx = re.compile(b'|'.join(re.escape(bt) for bt in all_bterms)) if all_bterms else None
 
     def _scan_one_file(jf: Path) -> tuple[str, int, int, dict[int, list[dict]]]:
         file_scanned = 0
@@ -434,18 +435,18 @@ def run_batch_match_audit(
                 low = part.lower()
 
                 span_qis: dict[tuple[int, int], set[int]] = {}
-                for bt in all_bterms:
-                    idx = low.find(bt)
-                    if idx == -1:
-                        continue
-                    qis_for_bt = term_to_qidxs[bt]
-                    while idx != -1:
+                if combined_rx is not None:
+                    for mm in combined_rx.finditer(low):
+                        hit_bt = mm.group(0)
+                        qis_for_bt = term_to_qidxs.get(hit_bt)
+                        if not qis_for_bt:
+                            continue
+                        idx = mm.start()
                         ls = low.rfind(b"\n", 0, idx) + 1
                         le = low.find(b"\n", idx)
                         if le == -1:
                             le = len(low)
                         span_qis.setdefault((ls, le), set()).update(qis_for_bt)
-                        idx = low.find(bt, le + 1)
 
                 for (ls, le), qis in span_qis.items():
                     raw_line = part[ls:le]
@@ -470,7 +471,7 @@ def run_batch_match_audit(
 
         return jf.name, file_scanned, file_hits, hits_by_q
 
-    workers = min(4, len(target_files), max(2, os.cpu_count() or 2))
+    workers = min(8, len(target_files), max(4, (os.cpu_count() or 2) * 2))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         file_results = list(pool.map(_scan_one_file, target_files))
 
@@ -577,9 +578,10 @@ def run_batch_match_audit(
         if verified:
             reordered = vf._reorder_eligible_by_speed(verified, skip_hosts=blocked_hosts, min_score=strict_min_score)
             if check_streams:
-                for cand in reordered:
-                    cand_url = str((cand.get("record") or {}).get("url") or "").strip()
-                    s_ok, s_msg = verify_third_party_stream_exists(cand_url)
+                cand_urls = [str((c.get("record") or {}).get("url") or "").strip() for c in reordered]
+                with ThreadPoolExecutor(max_workers=min(12, max(1, len(cand_urls)))) as spool:
+                    checks = list(spool.map(verify_third_party_stream_exists, cand_urls))
+                for cand, (s_ok, s_msg) in zip(reordered, checks):
                     cand["stream_exists"] = s_ok
                     cand["stream_note"] = s_msg
                     if s_ok:
