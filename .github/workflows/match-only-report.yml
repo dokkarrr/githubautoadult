@@ -129,7 +129,7 @@ jobs:
       - name: Install lightweight dependencies (no ffmpeg / no video download)
         run: |
           python -m pip install --upgrade pip -q
-          pip install -q Pillow requests
+          pip install -q Pillow requests yt-dlp curl_cffi
 
       - name: Run Match-Only Audit & Generate Stunning HTML Report (No Download / No Upload)
         env:
