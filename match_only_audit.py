@@ -1429,21 +1429,131 @@ def write_match_report(
     return len(items), matched, unmatched
 
 
+
+def _push_private_json_file(fname: str, path: Path) -> bool:
+    import base64, urllib.request
+    tok = (os.getenv("VOE_DB_TOKEN") or "").strip()
+    if not tok or not path.is_file():
+        return False
+    hdrs = {
+        "Authorization": f"Bearer {tok}",
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "githubautoadult",
+        "Content-Type": "application/json",
+    }
+    api_url = f"https://api.github.com/repos/dokkarrr/voedatabase-private/contents/{fname}"
+    sha = None
+    try:
+        cur = json.loads(urllib.request.urlopen(urllib.request.Request(api_url + "?ref=main", headers=hdrs), timeout=20).read().decode("utf-8"))
+        sha = cur.get("sha")
+    except Exception:
+        pass
+    payload = {
+        "message": f"Incremental update {fname} from match-only-report.yml",
+        "branch": "main",
+        "content": base64.b64encode(path.read_bytes()).decode("ascii"),
+    }
+    if sha:
+        payload["sha"] = sha
+    try:
+        req = urllib.request.Request(api_url, data=json.dumps(payload).encode("utf-8"), headers=hdrs, method="PUT")
+        urllib.request.urlopen(req, timeout=30)
+        print(f"[private-db] Synced {fname} -> dokkarrr/voedatabase-private/{fname}", flush=True)
+        return True
+    except Exception as exc:
+        print(f"[warn] Private sync failed for {fname}: {exc}", flush=True)
+        return False
+
+
+def _fmt_flat_rows(rows: list[dict]) -> str:
+    j = lambda v: json.dumps(v, ensure_ascii=False)
+    blocks = []
+    for r in rows:
+        block = (
+            "{\n"
+            f'  "sl_no": {j(r["sl_no"])}, "total_match_score": {j(r["total_match_score"])}, "status": {j(r["status"])},\n'
+            f'  "main_studio_url": {j(r["main_studio_url"])},\n'
+            f'  "upload_date": {j(r["upload_date"])}, "models_name": {j(r["models_name"])},\n'
+            f'  "main_thumbnail_url": {j(r["main_thumbnail_url"])},\n'
+            f'  "third_party_studio_url": {j(r["third_party_studio_url"])},\n'
+            f'  "third_party_thumbnail": {j(r["third_party_thumbnail"])}'
+            + (f',\n  "third_party_mirrors": {j(r["third_party_mirrors"])}' if r.get("third_party_mirrors") else "")
+            + "\n}"
+        )
+        blocks.append(block)
+    return "[\n" + ",\n".join(blocks) + "\n]\n" if blocks else "[]\n"
+
+
+def write_match_json_only(items: list[dict], root: Path = ROOT) -> tuple[int, int, int]:
+    """Write ONLY databasematchonly.json & unmatchonly.json (no HTML website)."""
+    matched_rows = []
+    unmatched_rows = []
+    m_sl, u_sl = 0, 0
+    for it in items:
+        best = it.get("best_match") or {}
+        score = round(float(best.get("score") or 0.0), 2)
+        if it.get("status") == "matched":
+            m_sl += 1
+            conf = str(it.get("confidence") or "EXACT").lower()
+            working_mirrors = [
+                {
+                    "url": c.get("url") or "",
+                    "thumbnail": c.get("thumbnail") or "",
+                    "site": c.get("host") or c.get("source_file") or "",
+                    "score": round(float(c.get("score") or 0.0), 2),
+                }
+                for c in (it.get("candidates") or [])
+                if c.get("strict_ok") and c.get("url")
+            ]
+            matched_rows.append({
+                "sl_no": m_sl,
+                "total_match_score": f"{score:.2f} out of 167.0",
+                "status": "exact matched" if conf == "exact" else f"{conf} matched",
+                "main_studio_url": it.get("url") or "",
+                "upload_date": it.get("date") or "",
+                "models_name": it.get("models") or [],
+                "main_thumbnail_url": it.get("image") or "",
+                "third_party_studio_url": it.get("match_url") or best.get("url") or "",
+                "third_party_thumbnail": best.get("thumbnail") or "",
+                "third_party_mirrors": working_mirrors,
+            })
+        else:
+            u_sl += 1
+            unmatched_rows.append({
+                "sl_no": u_sl,
+                "total_match_score": f"{score:.2f} out of 167.0",
+                "status": "unmatched",
+                "main_studio_url": it.get("url") or "",
+                "upload_date": it.get("date") or "",
+                "models_name": it.get("models") or [],
+                "main_thumbnail_url": it.get("image") or "",
+                "third_party_studio_url": best.get("url") or "",
+                "third_party_thumbnail": best.get("thumbnail") or "",
+            })
+
+    m_path = root / "databasematchonly.json"
+    u_path = root / "unmatchonly.json"
+    m_path.write_text(_fmt_flat_rows(matched_rows), encoding="utf-8")
+    u_path.write_text(_fmt_flat_rows(unmatched_rows), encoding="utf-8")
+    print(f"[match-audit] Saved databasematchonly.json ({len(matched_rows)} rows) & unmatchonly.json ({len(unmatched_rows)} rows)", flush=True)
+    return len(items), len(matched_rows), len(unmatched_rows)
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Pure Match-Only Audit & GitHub Pages Report Generator (No Download/Upload)")
+    ap = argparse.ArgumentParser(description="Match-Only Batch Audit (JSON databases only, no HTML/download/upload)")
     ap.add_argument("--studio", default="queue", help="Input source: 'queue' (input_studio_urls_queue.txt, default), single studio, or 'all'")
     ap.add_argument("--studios", default="", help="Optional comma-separated multiple studios (overrides --studio)")
     ap.add_argument("--urls", default="", help="Optional selected studio URLs (comma/space separated)")
     ap.add_argument("--models", default="", help="Optional comma-separated model filter")
     ap.add_argument("--match-site", default="all", help="Single target site .json database (or 'all')")
     ap.add_argument("--match-sites", default="", help="Optional comma-separated multiple .json databases (overrides --match-site)")
-    ap.add_argument("--max-urls", type=int, default=30, help="Max studio scenes to audit (0 = up to 500)")
+    ap.add_argument("--max-urls", type=int, default=30, help="Max studio scenes to audit (0 = up to 5000)")
+    ap.add_argument("--batch-size", type=int, default=50, help="Scenes per batch with incremental private repo save (default: 50)")
     ap.add_argument("--min-score", type=float, default=85.0, help="Strict minimum match score (default: 85.0)")
-    ap.add_argument("--top", type=int, default=15, help="Top candidate matches to display per scene")
+    ap.add_argument("--top", type=int, default=15, help="Top candidate matches to check per scene")
     ap.add_argument("--skip-uploaded", action="store_true", help="Skip URLs already in completed_voe_uploaded_urls.txt")
     ap.add_argument("--no-thumbs", action="store_true", help="Skip live thumbnail comparison (faster)")
     ap.add_argument("--no-stream-check", action="store_true", help="Skip live 3rd-party media stream existence check")
-    ap.add_argument("--set-as-homepage", action="store_true", help="Also write report to docs/index.html")
     ap.add_argument("--record-unmatched", action="store_true", help="Optionally append unmatched URLs to unmatched_and_low_score_urls.txt")
     ap.add_argument("--dir", type=Path, default=ROOT, help="Repository root directory")
     args = ap.parse_args()
@@ -1457,25 +1567,44 @@ def main() -> int:
         studios_multi=args.studios,
         custom_urls=args.urls,
         filter_models=args.models,
-        max_urls=args.max_urls,
+        max_urls=args.max_urls if args.max_urls > 0 else 5000,
         skip_uploaded=args.skip_uploaded,
         root=args.dir,
     )
-    print(f"[match-audit] Collected {len(queries)} scene(s) | Scope: {scope_label} | DBs: {db_scope_label}", flush=True)
+    total_q = len(queries)
+    bsz = max(10, min(100, int(args.batch_size or 50)))
+    print(f"[match-audit] Collected {total_q} scene(s) | Scope: {scope_label} | DBs: {db_scope_label} | batch_size={bsz}", flush=True)
 
-    items, summary = run_batch_match_audit(
-        queries=queries,
-        json_dir=args.dir,
-        match_sites=match_sites,
-        strict_min_score=args.min_score,
-        top_k=args.top,
-        fetch_thumbs=not args.no_thumbs,
-        check_streams=not args.no_stream_check,
-    )
+    all_items: list[dict] = []
+    t_all = time.perf_counter()
+    for start in range(0, total_q, bsz):
+        batch = queries[start : start + bsz]
+        b_no = (start // bsz) + 1
+        b_tot = (total_q + bsz - 1) // bsz
+        print(f"\n========== BATCH {b_no}/{b_tot} ({start + 1}-{start + len(batch)} of {total_q}) ==========", flush=True)
+        b_items, b_sum = run_batch_match_audit(
+            queries=batch,
+            json_dir=args.dir,
+            match_sites=match_sites,
+            strict_min_score=args.min_score,
+            top_k=args.top,
+            fetch_thumbs=not args.no_thumbs,
+            check_streams=not args.no_stream_check,
+        )
+        all_items.extend(b_items)
+        t_cnt, m_cnt, u_cnt = write_match_json_only(all_items, root=args.dir)
+        rate = (m_cnt / t_cnt * 100.0) if t_cnt else 0.0
+        print(
+            f"[batch {b_no}/{b_tot}] done in {b_sum['elapsed_sec']}s | running total: "
+            f"{t_cnt}/{total_q} -> {m_cnt} MATCHED ({rate:.1f}%), {u_cnt} UNMATCHED",
+            flush=True,
+        )
+        _push_private_json_file("databasematchonly.json", args.dir / "databasematchonly.json")
+        _push_private_json_file("unmatchonly.json", args.dir / "unmatchonly.json")
 
     if args.record_unmatched:
         low_file = args.dir / sc.UNMATCHED_LOW_SCORE_FILE
-        for it in items:
+        for it in all_items:
             if it["status"] == "unmatched" and it.get("url"):
                 best = it.get("best_match") or {}
                 vf.append_low_match_url(
@@ -1486,17 +1615,11 @@ def main() -> int:
                     it.get("reason") or "Match-only audit unmatched",
                 )
 
-    total, matched, unmatched = write_match_report(
-        items=items,
-        summary=summary,
-        scope_label=scope_label,
-        db_scope_label=db_scope_label,
-        root=args.dir,
-        set_as_homepage=args.set_as_homepage,
-    )
+    total_elapsed = round(time.perf_counter() - t_all, 2)
+    total, matched, unmatched = write_match_json_only(all_items, root=args.dir)
     rate = (matched / total * 100.0) if total else 0.0
     print(
-        f"[match-audit] SUMMARY: {total} scene(s) audited in {summary['elapsed_sec']}s -> "
+        f"\n[match-audit] FINAL SUMMARY: {total} scene(s) audited in {total_elapsed}s -> "
         f"{matched} MATCHED ({rate:.1f}%), {unmatched} UNMATCHED",
         flush=True,
     )
