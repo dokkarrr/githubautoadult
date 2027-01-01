@@ -1536,8 +1536,11 @@ def write_match_json_only(items: list[dict], root: Path = ROOT) -> tuple[int, in
             })
 
     m_path = root / "databasematchonly.json"
+    unmatched_urls = list(dict.fromkeys(r["main_studio_url"] for r in unmatched_rows if r.get("main_studio_url")))
+    u_path = root / "unmatchonly.json"
     m_path.write_text(_fmt_flat_rows(matched_rows), encoding="utf-8")
-    print(f"[match-audit] Saved databasematchonly.json ({len(matched_rows)} rows) | skipped {len(unmatched_rows)} unmatched", flush=True)
+    u_path.write_text(json.dumps(unmatched_urls, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"[match-audit] Saved databasematchonly.json ({len(matched_rows)} rows) & unmatchonly.json ({len(unmatched_urls)} URLs)", flush=True)
     return len(items), len(matched_rows), len(unmatched_rows)
 
 
@@ -1602,6 +1605,7 @@ def main() -> int:
             flush=True,
         )
         _push_private_json_file("databasematchonly.json", args.dir / "databasematchonly.json")
+        _push_private_json_file("unmatchonly.json", args.dir / "unmatchonly.json")
 
     if args.record_unmatched:
         low_file = args.dir / sc.UNMATCHED_LOW_SCORE_FILE
