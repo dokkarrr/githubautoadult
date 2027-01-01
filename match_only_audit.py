@@ -581,10 +581,11 @@ def run_batch_match_audit(
                     cand["stream_exists"] = s_ok
                     cand["stream_note"] = s_msg
                     if s_ok:
-                        best_verified = cand
-                        break
-                    cand["strict_ok"] = False
-                    cand["strict_reason"] = f"dead/missing stream ({s_msg})"
+                        if best_verified is None:
+                            best_verified = cand
+                    else:
+                        cand["strict_ok"] = False
+                        cand["strict_reason"] = f"dead/missing stream ({s_msg})"
                 if best_verified is None and not first_reject:
                     first_reject = "matched 3rd-party URL(s) have no working media stream"
             else:
@@ -1362,6 +1363,16 @@ def write_match_report(
         if it.get("status") == "matched":
             m_sl += 1
             conf = str(it.get("confidence") or "EXACT").lower()
+            working_mirrors = [
+                {
+                    "url": c.get("url") or "",
+                    "thumbnail": c.get("thumbnail") or "",
+                    "site": c.get("host") or c.get("source_file") or "",
+                    "score": round(float(c.get("score") or 0.0), 2),
+                }
+                for c in (it.get("candidates") or [])
+                if c.get("strict_ok") and c.get("url")
+            ]
             matched_rows.append({
                 "sl_no": m_sl,
                 "total_match_score": score,
@@ -1372,6 +1383,7 @@ def write_match_report(
                 "main_thumbnail_url": it.get("image") or "",
                 "third_party_studio_url": it.get("match_url") or best.get("url") or "",
                 "third_party_thumbnail": best.get("thumbnail") or "",
+                "third_party_mirrors": working_mirrors,
             })
         else:
             u_sl += 1
@@ -1398,8 +1410,10 @@ def write_match_report(
                 f'  "upload_date": {j(r["upload_date"])}, "models_name": {j(r["models_name"])},\n'
                 f'  "main_thumbnail_url": {j(r["main_thumbnail_url"])},\n'
                 f'  "third_party_studio_url": {j(r["third_party_studio_url"])},\n'
-                f'  "third_party_thumbnail": {j(r["third_party_thumbnail"])}\n'
-                "}"
+                f'  "third_party_thumbnail": {j(r["third_party_thumbnail"])}'
+                + (f',\n  "third_party_mirrors": {j(r["third_party_mirrors"])}' if r.get("third_party_mirrors") else '')
+                + '\n}'
+                ""
             )
         return "[\n" + ",\n".join(blocks) + "\n]\n" if blocks else "[]\n"
 
