@@ -1375,7 +1375,7 @@ def write_match_report(
             ]
             matched_rows.append({
                 "sl_no": m_sl,
-                "total_match_score": score,
+                "total_match_score": f"{score:.2f} out of 167.0",
                 "status": "exact matched" if conf == "exact" else f"{conf} matched",
                 "main_studio_url": it.get("url") or "",
                 "upload_date": it.get("date") or "",
@@ -1389,7 +1389,7 @@ def write_match_report(
             u_sl += 1
             unmatched_rows.append({
                 "sl_no": u_sl,
-                "total_match_score": score,
+                "total_match_score": f"{score:.2f} out of 167.0",
                 "status": "unmatched",
                 "main_studio_url": it.get("url") or "",
                 "upload_date": it.get("date") or "",
