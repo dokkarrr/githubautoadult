@@ -69,8 +69,6 @@ on:
           - fullvideosporn.com
           - porntrex.com
           - watchporn.to
-          - xxvideoss.org
-          - pornhoarder
           - pornx.to
           - youjizz.com
       match_sites:
@@ -163,5 +161,4 @@ jobs:
             echo "## Match-Only Audit (Private JSON Only)"
             echo ""
             echo "- **Matched DB:** https://github.com/dokkarrr/voedatabase-private/blob/main/databasematchonly.json"
-            echo "- **Unmatched DB:** https://github.com/dokkarrr/voedatabase-private/blob/main/unmatchonly.json"
           } >> "$GITHUB_STEP_SUMMARY"
