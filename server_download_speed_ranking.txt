@@ -1,6 +1,6 @@
 # Download Speed by Server (sorted high to low by average MiB/s)
 # Format: rank | server | avg_speed | best_speed | last_speed | downloads
-1 | pornhd3x.tv | 92.29 MiB/s | best: 132.96 MiB/s | last: 85.66 MiB/s | downloads: 122
+1 | pornhd3x.tv | 92.39 MiB/s | best: 132.96 MiB/s | last: 92.27 MiB/s | downloads: 126
 2 | 4kporno.xxx | 65.43 MiB/s | best: 204.43 MiB/s | last: 6.16 MiB/s | downloads: 19
 3 | xmegadrive.com | 41.10 MiB/s | best: 41.10 MiB/s | last: 41.10 MiB/s | downloads: 1
 4 | porntrex.com | 13.20 MiB/s | best: 15.98 MiB/s | last: 11.65 MiB/s | downloads: 3
