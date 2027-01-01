@@ -162,6 +162,48 @@ jobs:
           fi
           python match_only_audit.py "${ARGS[@]}"
 
+      - name: Save databasematchonly.json & unmatchonly.json to private repo (dokkarrr/voedatabase-private)
+        env:
+          VOE_DB_TOKEN: ${{ secrets.VOE_DB_TOKEN }}
+        run: |
+          if [ -z "$VOE_DB_TOKEN" ]; then
+            echo "[warn] VOE_DB_TOKEN secret is not set; skipping private repo upload."
+            exit 0
+          fi
+          python - <<'PY'
+          import base64, json, os, urllib.request
+          from pathlib import Path
+
+          tok = os.environ["VOE_DB_TOKEN"]
+          hdrs = {
+              "Authorization": f"Bearer {tok}",
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "githubautoadult",
+              "Content-Type": "application/json",
+          }
+          for fname in ("databasematchonly.json", "unmatchonly.json"):
+              p = Path(fname)
+              if not p.is_file():
+                  continue
+              api_url = f"https://api.github.com/repos/dokkarrr/voedatabase-private/contents/{fname}"
+              sha = None
+              try:
+                  cur = json.loads(urllib.request.urlopen(urllib.request.Request(api_url + "?ref=main", headers=hdrs), timeout=20).read().decode("utf-8"))
+                  sha = cur.get("sha")
+              except Exception:
+                  pass
+              payload = {
+                  "message": f"Update {fname} from match-only-report.yml",
+                  "branch": "main",
+                  "content": base64.b64encode(p.read_bytes()).decode("ascii"),
+              }
+              if sha:
+                  payload["sha"] = sha
+              req = urllib.request.Request(api_url, data=json.dumps(payload).encode("utf-8"), headers=hdrs, method="PUT")
+              urllib.request.urlopen(req, timeout=30)
+              print(f"[private-db] Saved {fname} -> dokkarrr/voedatabase-private/{fname}")
+          PY
+
       - name: Publish Match-Only GitHub Pages Report
         env:
           SET_HOMEPAGE: ${{ inputs.set_as_homepage }}
