@@ -46,6 +46,8 @@ _SKIP_NON_SITEMAPS = {
     "current_run_report.json",
     "voe_report_data.json",
     "match_only_report.json",
+    "xxvideoss.org.json",
+    "pornhoarder_sitemap.json",
 }
 
 
@@ -1532,10 +1534,8 @@ def write_match_json_only(items: list[dict], root: Path = ROOT) -> tuple[int, in
             })
 
     m_path = root / "databasematchonly.json"
-    u_path = root / "unmatchonly.json"
     m_path.write_text(_fmt_flat_rows(matched_rows), encoding="utf-8")
-    u_path.write_text(_fmt_flat_rows(unmatched_rows), encoding="utf-8")
-    print(f"[match-audit] Saved databasematchonly.json ({len(matched_rows)} rows) & unmatchonly.json ({len(unmatched_rows)} rows)", flush=True)
+    print(f"[match-audit] Saved databasematchonly.json ({len(matched_rows)} rows) | skipped {len(unmatched_rows)} unmatched", flush=True)
     return len(items), len(matched_rows), len(unmatched_rows)
 
 
@@ -1600,7 +1600,6 @@ def main() -> int:
             flush=True,
         )
         _push_private_json_file("databasematchonly.json", args.dir / "databasematchonly.json")
-        _push_private_json_file("unmatchonly.json", args.dir / "unmatchonly.json")
 
     if args.record_unmatched:
         low_file = args.dir / sc.UNMATCHED_LOW_SCORE_FILE
